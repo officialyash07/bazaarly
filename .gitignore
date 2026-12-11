@@ -1,0 +1,30 @@
+# Maven & Java compiled outputs
+target/
+*.class
+*.jar
+*.war
+*.ear
+
+# Local environment secrets (NEVER commit .env)
+.env
+.env.local
+.env.*.local
+
+# IDE & OS metadata
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
+.DS_Store
+Thumbs.db
+
+# Node / Frontend (Phase B)
+node_modules/
+dist/
+npm-debug.log*
+
+# Logs
+logs/
+*.log
