@@ -1,0 +1,116 @@
+# Bazaarly
+
+Bazaarly is a multi-category full-stack e-commerce platform structured as a monorepo with a Spring Boot REST API (`backend/`) and a planned frontend web application (`web/`).
+
+> **Project Status:** Infrastructure bootstrap, Flyway `V1__init_schema.sql`, JPA auditing, and all 12 domain entities, enums, and Spring Data repositories are complete. Exception handling, services, REST controllers, security filters, and the frontend application (`web/`) are pending implementation.
+
+---
+
+## Tech Stack
+
+### Backend (`backend/`)
+| Layer | Technology | Version / Notes |
+| --- | --- | --- |
+| Language & Runtime | Java | 25 |
+| Framework | Spring Boot | 4.2.0 (`spring-boot-starter-webmvc`) |
+| Persistence & Migrations | Spring Data JPA, Hibernate, Flyway | `ddl-auto: validate`, `flyway-database-postgresql` |
+| Database | PostgreSQL | 17 (`postgres:17-alpine`) |
+| Caching & Rate Limiting | Spring Cache, Spring Data Redis, Bucket4j | Redis 7 (`redis:7-alpine`), Bucket4j `8.23.0` (Lettuce) |
+| Security & Auth | Spring Security, OAuth2 Client, JJWT | Google OAuth2 + JWT (`jjwt 0.13.0`) |
+| Media Storage | Cloudinary | `cloudinary-http5 2.6.0` |
+| Transactional Email | Spring Mail + Mailpit | `axllent/mailpit:latest` (local SMTP) |
+| API Documentation | SpringDoc OpenAPI | `3.0.1` (Swagger UI) |
+| Build & Tooling | Maven Wrapper (`./mvnw`), Lombok | Validation, Actuator |
+
+### Infrastructure (`docker-compose.yml`)
+- **PostgreSQL 17** (`bazaarly-postgres`) — primary relational datastore
+- **Redis 7** (`bazaarly-redis`) — AOF persistence enabled for caching & rate limiting
+- **Mailpit** (`bazaarly-mailpit`) — local SMTP capture (`1025`) and web inbox (`8025`)
+
+### Frontend (`web/`)
+- Planned for Phase B (`FRONTEND_URL=http://localhost:5173` configured in `.env.example`; `web/` directory is currently empty).
+
+---
+
+## Local Setup
+
+### Prerequisites
+- Docker & Docker Compose
+- Java 25 (or compatible JDK configured for Maven)
+
+### 1. Environment Configuration
+Copy the example environment file at the repository root and update secrets/credentials as needed:
+
+```bash
+cp .env.example .env
+```
+
+Key environment groups in `.env.example`:
+- **PostgreSQL:** `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_PORT` (default `5431`)
+- **Redis:** `REDIS_HOST`, `REDIS_PORT` (default `6379`)
+- **Mailpit:** `MAIL_HOST`, `MAIL_PORT` (default `1025`)
+- **JWT:** `JWT_SECRET` (256-bit / 32+ chars), `JWT_ACCESS_EXPIRATION_MS`, `JWT_REFRESH_EXPIRATION_MS`, `COOKIE_SECURE`
+- **Third-Party:** `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `CLOUDINARY_*`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`
+- **Admin Seed & CORS:** `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_FULL_NAME`, `FRONTEND_URL`
+
+### 2. Start Infrastructure Services
+```bash
+docker compose up -d
+```
+
+This starts PostgreSQL (`localhost:5431`), Redis (`localhost:6379`), and Mailpit SMTP (`localhost:1025`) / Web UI (`http://localhost:8025`).
+
+### 3. Run the Backend API
+Spring Boot automatically imports `.env` / `../.env` and runs Flyway migrations (`classpath:db/migration`) on startup:
+
+```bash
+cd backend
+./mvnw spring-boot:run
+```
+
+Run tests with:
+```bash
+cd backend
+./mvnw test
+```
+
+### 4. Verify Local Endpoints
+- **Actuator Health:** `http://localhost:8080/actuator/health`
+- **Actuator Info:** `http://localhost:8080/actuator/info`
+- **Swagger UI:** `http://localhost:8080/swagger-ui.html`
+- **OpenAPI Spec:** `http://localhost:8080/v3/api-docs`
+- **Mailpit Inbox:** `http://localhost:8025`
+
+---
+
+## Feature Progress Checklist
+
+### Infrastructure & Database
+- [x] Monorepo directory layout (`backend/`, `web/`, `.env.example`, `.gitignore`)
+- [x] Docker Compose services with healthchecks (`postgres`, `redis`, `mailpit`)
+- [x] Spring Boot 4.2.0 + Java 25 Maven project setup (`backend/pom.xml`)
+- [x] Typed configuration properties (`AppProperties`) and environment loading (`application.yaml`)
+- [x] Bootstrap `SecurityConfig` permitting Actuator & OpenAPI/Swagger endpoints
+- [x] Flyway `V1__init_schema.sql` migration (12 core tables, UUID PKs, constraints, partial & GIN indexes)
+
+### Backend Application Layers
+- [x] JPA entities & Spring Data repositories matching V1 schema (`BaseCreatedEntity`, `BaseAuditableEntity`, 12 entities, 8 enums, 12 repositories, `JpaAuditingConfig`)
+- [ ] Global exception handling & standardized error DTOs
+- [ ] Authentication & Authorization (JWT access/refresh rotation, Google OAuth2, `CUSTOMER`/`ADMIN` RBAC)
+- [ ] Redis caching & Bucket4j rate limiting filters
+- [ ] Cloudinary media upload integration & Mailpit async email notifications
+- [ ] Admin super-user startup seeder (`app.admin.*`)
+- [ ] Domain APIs: Users & Addresses, Categories & Products, Cart & Wishlist, Coupons, Orders, Stripe Payments, Reviews
+
+### Frontend (`web/`)
+- [ ] Frontend project initialization in `web/`
+- [ ] Storefront UI, auth flows, cart/checkout, and admin dashboard
+
+---
+
+## Documentation Index
+- [Architecture Overview](docs/ARCHITECTURE.md)
+- [Database Schema](docs/DATABASE_SCHEMA.md)
+- [API Reference](docs/API_REFERENCE.md)
+- [Frontend Guide](docs/FRONTEND_GUIDE.md)
+- [Changelog](docs/CHANGELOG.md)
