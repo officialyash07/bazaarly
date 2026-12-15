@@ -2,7 +2,7 @@
 
 Bazaarly is a multi-category full-stack e-commerce platform structured as a monorepo with a Spring Boot REST API (`backend/`) and a planned frontend web application (`web/`).
 
-> **Project Status:** Infrastructure bootstrap, Flyway `V1__init_schema.sql`, JPA auditing, and all 12 domain entities, enums, and Spring Data repositories are complete. Exception handling, services, REST controllers, security filters, and the frontend application (`web/`) are pending implementation.
+> **Project Status:** Infrastructure bootstrap, Flyway `V1__init_schema.sql`, JPA auditing/entities/repositories, global `ProblemDetail` exception handling, Bucket4j/Redis rate limiting, and JWT + Google OAuth2 authentication (`AuthController`) are complete. Domain APIs (catalog, cart, orders, Stripe payments, reviews), Cloudinary/Mailpit services, admin seeder, and the frontend application (`web/`) are pending implementation.
 
 ---
 
@@ -95,9 +95,10 @@ cd backend
 
 ### Backend Application Layers
 - [x] JPA entities & Spring Data repositories matching V1 schema (`BaseCreatedEntity`, `BaseAuditableEntity`, 12 entities, 8 enums, 12 repositories, `JpaAuditingConfig`)
-- [ ] Global exception handling & standardized error DTOs
-- [ ] Authentication & Authorization (JWT access/refresh rotation, Google OAuth2, `CUSTOMER`/`ADMIN` RBAC)
-- [ ] Redis caching & Bucket4j rate limiting filters
+- [x] Global exception handling & standardized error DTOs (`ApiException`, `GlobalExceptionHandler` with RFC `ProblemDetail`)
+- [x] Authentication & Authorization (JWT access/refresh rotation, Google OAuth2, `CUSTOMER`/`ADMIN` RBAC, `AuthController`)
+- [x] Bucket4j + Redis distributed rate limiting filter (`RateLimitConfig`, `RateLimitFilter`)
+- [ ] Redis domain caching (`@Cacheable` / `@CacheEvict` in catalog & domain services)
 - [ ] Cloudinary media upload integration & Mailpit async email notifications
 - [ ] Admin super-user startup seeder (`app.admin.*`)
 - [ ] Domain APIs: Users & Addresses, Categories & Products, Cart & Wishlist, Coupons, Orders, Stripe Payments, Reviews

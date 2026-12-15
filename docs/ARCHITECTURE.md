@@ -9,18 +9,18 @@ This document describes the current system architecture, module layout, configur
 Bazaarly is organized as a two-part monorepo backed by containerized stateful infrastructure:
 
 ```text
-+-------------------+        HTTP/REST (planned)        +-----------------------------------+
-|  Frontend (web/)  | --------------------------------> |   Spring Boot Backend (port 8080) |
-|  [Not yet built]  |    CORS: FRONTEND_URL (:5173)     |   Java 25 / Spring Boot 4.2.0     |
-+-------------------+                                   +-----------------------------------+
-                                                          |        |          |          |
-                          +-------------------------------+        |          |          +-----------------------+
-                          v                                        v          v                                  v
-            +---------------------------+              +---------------+  +---------------+      +------------------------------+
-            | PostgreSQL 17 (:5431)     |              | Redis 7       |  | Mailpit       |      | External Services            |
-            | Flyway + JPA (validate)   |              | (:6379, AOF)  |  | (:1025 SMTP)  |      | Google OAuth2, Cloudinary,   |
-            | 12 tables in V1 migration |              | Cache/Buckets |  | (:8025 Web)   |      | Stripe (configured/planned)  |
-            +---------------------------+              +---------------+  +---------------+      +------------------------------+
++-------------------+     HTTP/REST + CORS (Auth active)     +-----------------------------------+
+|  Frontend (web/)  | -------------------------------------> |   Spring Boot Backend (port 8080) |
+|  [Not yet built]  |    CORS: FRONTEND_URL (:5173)          |   Java 25 / Spring Boot 4.2.0     |
++-------------------+                                        +-----------------------------------+
+                                                               |        |          |          |
+                               +-------------------------------+        |          |          +-----------------------+
+                               v                                        v          v                                  v
+                 +---------------------------+              +---------------+  +---------------+      +------------------------------+
+                 | PostgreSQL 17 (:5431)     |              | Redis 7       |  | Mailpit       |      | External Services            |
+                 | Flyway + JPA (validate)   |              | (:6379, AOF)  |  | (:1025 SMTP)  |      | Google OAuth2 (active),      |
+                 | 12 tables in V1 migration |              | Rate Limiter  |  | (:8025 Web)   |      | Cloudinary, Stripe (pending) |
+                 +---------------------------+              +---------------+  +---------------+      +------------------------------+
 ```
 
 ### Runtime Characteristics (`BackendApplication.java` & `application.yaml`)
@@ -55,21 +55,33 @@ bazaarly/
         │   │   ├── config/
         │   │   │   ├── AppProperties.java      # Typed config record for app.jwt/cloudinary/admin/frontendUrl
         │   │   │   ├── JpaAuditingConfig.java  # @EnableJpaAuditing for UTC Instant timestamps
-        │   │   │   └── SecurityConfig.java     # Bootstrap SecurityFilterChain
-        │   │   ├── controllers/                # [Scaffolded] REST controllers
+        │   │   │   ├── PasswordEncoderConfig.java # BCryptPasswordEncoder(12) & AuthenticationManager
+        │   │   │   ├── RateLimitConfig.java    # Lettuce RedisClient & Bucket4j ProxyManager<String>
+        │   │   │   └── SecurityConfig.java     # Stateless filter chain, CORS, OAuth2, RBAC & ProblemDetail handlers
+        │   │   ├── controllers/
+        │   │   │   └── AuthController.java     # /api/v1/auth/* (register, login, refresh, logout, me)
         │   │   ├── dto/
-        │   │   │   ├── request/                # [Scaffolded] Inbound request DTOs
-        │   │   │   └── response/               # [Scaffolded] Outbound response DTOs
+        │   │   │   └── auth/                   # AuthResponse, AuthUserDto, LoginRequest, RefreshTokenRequest, RegisterRequest
         │   │   ├── entities/                   # JPA mapped superclasses & 12 domain entities
         │   │   │   └── enums/                  # 8 domain enums (UserRole, OrderStatus, etc.)
-        │   │   ├── exceptions/                 # [Scaffolded] Custom exceptions & global handler
+        │   │   ├── exceptions/
+        │   │   │   ├── ApiException.java       # Typed HTTP status + errorCode runtime exception
+        │   │   │   └── GlobalExceptionHandler.java # @RestControllerAdvice returning RFC ProblemDetail
         │   │   ├── mappers/                    # [Scaffolded] Entity <-> DTO mappers
         │   │   ├── repositories/               # 12 Spring Data JPA repositories (+ Specification & FTS)
-        │   │   ├── security/                   # [Scaffolded] JWT/OAuth2 security components
+        │   │   ├── security/
+        │   │   │   ├── CookieUtil.java         # HttpOnly Strict refresh cookie (bazaarly_refresh_token)
+        │   │   │   ├── CustomOAuth2UserService.java # Google OAuth2 user lookup/auto-link/creation
+        │   │   │   ├── CustomUserDetailsService.java # Email & UUID UserPrincipal loader
+        │   │   │   ├── JwtAuthenticationFilter.java # Bearer JWT extraction & SecurityContext population
+        │   │   │   ├── JwtTokenProvider.java   # JJWT HS signing/parsing & SHA-256 refresh token hashing
+        │   │   │   ├── OAuth2SuccessHandler.java # Issues tokens & redirects with #accessToken fragment
+        │   │   │   ├── RateLimitFilter.java    # Bucket4j IP rate limiter (auth vs general tiers)
+        │   │   │   └── UserPrincipal.java      # Unified UserDetails + OAuth2User principal
         │   │   ├── seed/                       # [Scaffolded] Startup data seeders
         │   │   └── services/
-        │   │       ├── dummy/                  # [Scaffolded] Stub/dummy service implementations
-        │   │       └── impl/                   # [Scaffolded] Production service implementations
+        │   │       ├── AuthService.java        # Register, login, refresh rotation + reuse detection, logout
+        │   │       └── SessionTokenService.java # Access/refresh token issuance, DB persistence & cookie/mobile output
         │   └── resources/
         │       ├── application.yaml            # Main Spring configuration
         │       └── db/migration/
@@ -83,40 +95,60 @@ bazaarly/
 
 ## 3. Authentication & Authorization Flow
 
-### Current Implementation (`SecurityConfig.java`)
-At this bootstrap stage, `SecurityConfig.bootstrapSecurityFilterChain(HttpSecurity)` defines a minimal filter chain:
-- **CSRF:** Disabled (`AbstractHttpConfigurer::disable`).
-- **Public Endpoints:**
-  - `/actuator/health`
-  - `/actuator/info`
-  - `/v3/api-docs/**`
-  - `/swagger-ui/**`
-  - `/swagger-ui.html`
-- **All Other Requests:** Require authentication (`.anyRequest().authenticated()`).
+### Security Filter Chain & CORS (`SecurityConfig.java`, `PasswordEncoderConfig.java`)
+`SecurityConfig.securityFilterChain(HttpSecurity)` enables `@EnableWebSecurity` and `@EnableMethodSecurity` with stateless session management:
+- **Session & CSRF:** `SessionCreationPolicy.STATELESS`; CSRF disabled (`AbstractHttpConfigurer::disable`).
+- **Password & Auth Manager:** `PasswordEncoderConfig` registers `BCryptPasswordEncoder(12)` and exposes `AuthenticationManager`.
+- **CORS (`corsConfigurationSource`):** Allows `appProperties.frontendUrl()`, methods `GET, POST, PUT, PATCH, DELETE, OPTIONS`, headers `Authorization, Content-Type, X-Client-Type, X-Requested-With`, exposed headers `RateLimit-Remaining, Retry-After` (note: `RateLimitFilter` emits `X-Rate-Limit-Remaining`), `allowCredentials: true`, and `maxAge: 3600s`.
+- **Filter Ordering:** Registers `RateLimitFilter` and `JwtAuthenticationFilter` before `UsernamePasswordAuthenticationFilter`.
+- **Route Authorization:**
+  - **Public (`permitAll`):** `/api/v1/auth/register`, `/api/v1/auth/login`, `/api/v1/auth/refresh`, `/api/v1/auth/logout`, `/oauth2/**`, `/login/oauth2/**`, `/api/v1/webhooks/stripe`, `/actuator/health`, `/actuator/info`, `/v3/api-docs/**`, `/swagger-ui/**`, `/swagger-ui.html`, plus `GET /api/v1/categories/**` and `GET /api/v1/products/**`.
+  - **Admin Only (`hasRole("ADMIN")`):** `/api/v1/admin/**`.
+  - **Authenticated:** All other requests (including `GET /api/v1/auth/me`).
+- **Security Error Handling:** Custom `authenticationEntryPoint` (`401 AUTHENTICATION_REQUIRED`) and `accessDeniedHandler` (`403 ACCESS_DENIED`) write `application/problem+json` directly to the response.
 
-### Configured / Schema-Ready Auth Foundations (Pending Implementation)
-The database schema (`V1__init_schema.sql`), `application.yaml`, `AppProperties`, and `pom.xml` prepare for a hybrid authentication model:
-1. **Local Email/Password & Google OAuth2 (`users` table):**
-   - `auth_provider` constrained to `'LOCAL'` or `'GOOGLE'` (`provider_id` nullable for local accounts; `password_hash` nullable for OAuth2 accounts).
-   - `spring.security.oauth2.client.registration.google` is configured with `email` and `profile` scopes via `${GOOGLE_CLIENT_ID}` and `${GOOGLE_CLIENT_SECRET}`.
-2. **Stateless JWT + Refresh Token Rotation (`refresh_tokens` table & `AppProperties.Jwt`):**
-   - `jjwt` (`0.13.0`) dependencies are included.
-   - `AppProperties.Jwt` binds `secret`, `accessExpirationMs` (`900000` / 15 min in `.env.example`), `refreshExpirationMs` (`604800000` / 7 days in `.env.example`), and `cookieSecure`.
-   - `refresh_tokens` stores hashed tokens (`token_hash`), `device_info`, `expires_at`, and `revoked` flag for multi-device session tracking and revocation.
-3. **Role-Based Access Control (RBAC):**
-   - `users.role` is constrained to `'CUSTOMER'` (default) or `'ADMIN'`.
-   - `AppProperties.Admin` binds `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `ADMIN_FULL_NAME` for initial super-admin seeding (seeder class not yet implemented).
+### Stateless JWT & Refresh Token Rotation (`JwtTokenProvider`, `SessionTokenService`, `AuthService`)
+1. **Access Tokens:** Signed via JJWT (`0.13.0`) using HMAC-SHA from `app.jwt.secret` (decoded from Base64 with UTF-8 fallback). Claims include `sub` (user UUID), `email`, `role`, `iat`, and `exp` (`app.jwt.access-expiration-ms`). `JwtAuthenticationFilter` parses `Authorization: Bearer <token>`, loads `UserPrincipal` via `CustomUserDetailsService.loadUserById`, verifies `isEnabled()`, and populates `SecurityContextHolder`.
+2. **Opaque Refresh Tokens & Cookie/Mobile Transport:** `JwtTokenProvider.generateOpaqueRefreshToken()` creates 64 random bytes (`SecureRandom`, URL-safe Base64) and hashes them with SHA-256 hex before storing in `refresh_tokens.token_hash` alongside truncated `User-Agent` (`device_info`, max 250 chars).
+   - **Web clients (default):** `CookieUtil` sets `bazaarly_refresh_token` (`HttpOnly`, `SameSite=Strict`, `Path=/api/v1/auth`, `Secure=${COOKIE_SECURE}`) and omits `refreshToken` from the JSON response (`@JsonInclude(NON_NULL)`).
+   - **Mobile clients (`X-Client-Type: mobile`):** `SessionTokenService` also returns `refreshToken` in the JSON body; `/refresh` and `/logout` accept the token from either the cookie or request body.
+3. **Rotation & Reuse Detection:** `AuthService.refreshSession` invalidates the presented token and issues a fresh pair. If an already-revoked token is presented, `AuthService` calls `refreshTokenRepository.revokeAllActiveByUserId(...)`, clears the cookie, and throws `401 REFRESH_TOKEN_REUSED` (see `CHANGELOG.md` regarding transaction rollback semantics on unchecked `ApiException`).
 
-> **Note:** JWT authentication filters, `AuthenticationManager`/`PasswordEncoder` beans, OAuth2 success handlers, CORS configuration for `app.frontend-url`, and stateless `SessionCreationPolicy` are not yet implemented in `SecurityConfig.java`.
+### Google OAuth2 Sign-In (`CustomOAuth2UserService`, `OAuth2SuccessHandler`)
+1. Spring Security routes `/oauth2/authorization/google` and `/login/oauth2/code/google` using `spring.security.oauth2.client.registration.google` (`email`, `profile`).
+2. `CustomOAuth2UserService.loadUser` normalizes the Google `email`, links `providerId` / `avatarUrl` if an account with that email already exists, or creates a new active `CUSTOMER` (`AuthProvider.GOOGLE`), blocking inactive users (`account_disabled`).
+3. `OAuth2SuccessHandler` issues JWT + refresh cookie via `SessionTokenService` and redirects to `${FRONTEND_URL}/oauth2/callback#accessToken=<jwt>` (fragment avoids server/proxy access logs).
+
+### Admin Seeding (Pending)
+- `AppProperties.Admin` binds `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `ADMIN_FULL_NAME`, and `users.role` supports `CUSTOMER` / `ADMIN`, but the startup seeder under `seed/` is not yet implemented.
 
 ---
 
-## 4. Third-Party Integrations & Infrastructure
+## 4. Rate Limiting, Error Handling & Third-Party Integrations
+
+### Distributed Rate Limiting (`RateLimitConfig`, `RateLimitFilter`)
+- Uses Bucket4j (`8.23.0`) backed by Lettuce (`StatefulRedisConnection<String, byte[]>`) with 5-minute refill expiration (`ExpirationAfterWriteStrategy`).
+- Skips `/actuator`, `/swagger-ui`, and `/v3/api-docs`.
+- Keys buckets by client IP (first IP in `X-Forwarded-For`, falling back to `request.getRemoteAddr()`):
+  - **Auth endpoints (`/api/v1/auth/**`):** `rl:auth:<ip>` — **15 requests / minute** (greedy refill).
+  - **General endpoints:** `rl:api:<ip>` — **120 requests / minute** (greedy refill).
+- Sets `X-Rate-Limit-Remaining` on evaluated requests; returns `429 Too Many Requests` (`application/problem+json`, `RATE_LIMIT_EXCEEDED`) with `Retry-After` header when exhausted.
+
+### Standardized Exception Handling (`ApiException`, `GlobalExceptionHandler`)
+- `@RestControllerAdvice` (`GlobalExceptionHandler`) formats exceptions as RFC `ProblemDetail` (`application/problem+json`) with `type` (`https://bazaarly.com/errors/...`), `title`, `status`, `detail`, `instance`, `errorCode`, and `timestamp`:
+  - `ApiException` → mapped status + custom `errorCode`
+  - `MethodArgumentNotValidException` → `400 VALIDATION_FAILED` + `errors` field map
+  - `BadCredentialsException` / `AuthenticationException` → `401 INVALID_CREDENTIALS`
+  - `AccessDeniedException` → `403 ACCESS_DENIED`
+  - `ObjectOptimisticLockingFailureException` → `409 CONCURRENT_MODIFICATION`
+  - `Exception` → `500 INTERNAL_SERVER_ERROR`
+
+### Third-Party Integrations & Infrastructure
 
 | Integration | Purpose | Current State | Configuration Location |
 | --- | --- | --- | --- |
-| **Google OAuth2** | Social sign-in (`email`, `profile`) | Client registration declared in YAML; security handlers pending | `application.yaml` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) |
+| **Google OAuth2** | Social sign-in (`email`, `profile`) | Implemented via `CustomOAuth2UserService` & `OAuth2SuccessHandler` | `application.yaml`, `SecurityConfig.java` |
 | **Cloudinary** | Product, category, and user avatar image storage (`cloudinary-http5 2.6.0`) | Dependency & `AppProperties.Cloudinary` wired; service implementation pending. Schema stores both `*_url` and `*_public_id`. | `AppProperties.java` / `application.yaml` (`CLOUDINARY_*`) |
-| **Stripe** | Card/online payment gateway (`STRIPE` payment method in `orders` table) | Placeholders (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`) exist in `.env.example`, and `orders.payment_intent_id` exists in SQL; **no Stripe Maven dependency, YAML binding, or webhook code exists yet**. | `.env.example` |
-| **Redis + Bucket4j** | Distributed response caching & token-bucket rate limiting (`bucket4j_jdk17-lettuce`) | Redis container & Spring Cache (`type: redis`) configured; `@Cacheable` usage and Bucket4j rate-limiter filters pending. | `docker-compose.yml`, `application.yaml`, `pom.xml` |
+| **Stripe** | Card/online payment gateway (`STRIPE` payment method in `orders` table) | Placeholders (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`) exist in `.env.example`, `/api/v1/webhooks/stripe` is permitted in `SecurityConfig`, and `orders.payment_intent_id` exists in SQL; **no Stripe Maven dependency, YAML binding, or webhook code exists yet**. | `.env.example`, `SecurityConfig.java` |
+| **Redis + Bucket4j** | Distributed rate limiting & response caching (`bucket4j_jdk17-lettuce`) | Rate limiting active via `RateLimitConfig` & `RateLimitFilter`; `@Cacheable` domain caching still pending. | `docker-compose.yml`, `RateLimitConfig.java`, `RateLimitFilter.java` |
 | **Mailpit (SMTP)** | Local email testing for async transactional notifications | Container (`1025`/`8025`) & `spring.mail` configured; mail templates/services pending. | `docker-compose.yml`, `application.yaml` |

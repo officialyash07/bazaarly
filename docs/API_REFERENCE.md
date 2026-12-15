@@ -4,7 +4,37 @@
 **OpenAPI Spec:** `/v3/api-docs`  
 **Swagger UI:** `/swagger-ui.html`
 
-> **Current Implementation Status:** Only Spring Boot Actuator and SpringDoc OpenAPI infrastructure endpoints are currently active (`SecurityConfig.java`). Domain packages (`controllers/`, `dto/request/`, `dto/response/`) are scaffolded but contain no REST controllers yet. As controllers are implemented, endpoints and exact request/response payloads will be merged into the domain sections below.
+> **Current Implementation Status:** Authentication (`AuthController` + Google OAuth2), Spring Boot Actuator, and SpringDoc OpenAPI endpoints are active (`SecurityConfig.java`). Distributed Bucket4j rate limiting (`RateLimitFilter`) and RFC `ProblemDetail` error responses (`GlobalExceptionHandler`) apply across API routes. Domain controllers for Products, Cart, Orders, and Payments are pending implementation.
+
+---
+
+## Global Conventions (Rate Limiting & Errors)
+
+### Rate Limiting (`RateLimitFilter`)
+- **Exempt Routes:** `/actuator/**`, `/swagger-ui/**`, `/v3/api-docs/**`
+- **Tiers (per client IP via `X-Forwarded-For` or `remoteAddr`):**
+  - `/api/v1/auth/**`: **15 requests / minute**
+  - All other routes: **120 requests / minute**
+- **Response Headers:** `X-Rate-Limit-Remaining` on evaluated requests; `Retry-After` (seconds) on `429 Too Many Requests`.
+
+### Standardized Error Payload (`application/problem+json`)
+Errors from controllers (`GlobalExceptionHandler`), security filters (`SecurityConfig`), and rate limiting (`RateLimitFilter`) return RFC `ProblemDetail` JSON:
+
+```json
+{
+  "type": "https://bazaarly.com/errors/validation-failed",
+  "title": "Validation Failed",
+  "status": 400,
+  "detail": "Request validation failed. Check the 'errors' field for details.",
+  "instance": "/api/v1/auth/register",
+  "errorCode": "VALIDATION_FAILED",
+  "errors": {
+    "email": "Please provide a valid email address"
+  },
+  "timestamp": "2026-12-15T15:00:00Z"
+}
+```
+*(Filter-level `401`, `403`, and `429` responses omit `instance` and `timestamp`.)*
 
 ---
 
@@ -37,12 +67,104 @@
 ---
 
 ## Auth
-*No endpoints implemented yet (`controllers/` and `security/` packages are currently empty). Planned capabilities reflected in `V1__init_schema.sql` and `application.yaml` include local registration/login, Google OAuth2 sign-in, and JWT/refresh-token rotation.*
+
+| Endpoint | Auth / Role Required | Purpose |
+| --- | --- | --- |
+| `POST /api/v1/auth/register` | Public (`permitAll`) | Register a `CUSTOMER` account and issue session tokens |
+| `POST /api/v1/auth/login` | Public (`permitAll`) | Authenticate with email/password and issue session tokens |
+| `POST /api/v1/auth/refresh` | Public (`permitAll`, refresh token required) | Rotate refresh token and issue a fresh access token |
+| `POST /api/v1/auth/logout` | Public (`permitAll`) | Revoke refresh token and clear session cookie |
+| `GET /api/v1/auth/me` | Authenticated (`Bearer` JWT) | Retrieve the authenticated user's profile summary |
+| `GET /oauth2/authorization/google` | Public (`permitAll`) | Start Google OAuth2 sign-in flow (`email`, `profile`) |
+
+### `POST /api/v1/auth/register`
+- **Auth/Role Required:** Public (`permitAll`)
+- **Request Headers:** Optional `X-Client-Type: mobile` (returns `refreshToken` in JSON body in addition to the `bazaarly_refresh_token` HttpOnly cookie)
+- **Request Body (`RegisterRequest`):**
+```json
+{
+  "fullName": "Aarav Sharma",
+  "email": "aarav@example.com",
+  "password": "Password1",
+  "phoneNumber": "+91 9876543210"
+}
+```
+  - `fullName`: required, 2–120 chars; `email`: required, valid email; `password`: required, 8–72 chars with at least 1 lowercase, 1 uppercase, and 1 digit; `phoneNumber`: optional (`^$|^[0-9+\-\s]{7,20}$`).
+- **Success Response (`201 Created` + `Set-Cookie: bazaarly_refresh_token=...; HttpOnly; SameSite=Strict; Path=/api/v1/auth`):**
+```json
+{
+  "accessToken": "<jwt>",
+  "tokenType": "Bearer",
+  "expiresInSeconds": 900,
+  "user": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "fullName": "Aarav Sharma",
+    "email": "aarav@example.com",
+    "phoneNumber": "+91 9876543210",
+    "avatarUrl": null,
+    "authProvider": "LOCAL",
+    "role": "CUSTOMER"
+  }
+}
+```
+  *(Includes `"refreshToken": "<opaque-token>"` only when `X-Client-Type: mobile` is sent.)*
+- **Error Codes:** `400 VALIDATION_FAILED`, `409 EMAIL_ALREADY_REGISTERED`, `429 RATE_LIMIT_EXCEEDED`
+
+### `POST /api/v1/auth/login`
+- **Auth/Role Required:** Public (`permitAll`)
+- **Request Headers:** Optional `X-Client-Type: mobile`
+- **Request Body (`LoginRequest`):**
+```json
+{
+  "email": "aarav@example.com",
+  "password": "Password1"
+}
+```
+- **Success Response (`200 OK` + `Set-Cookie: bazaarly_refresh_token=...`):** Same `AuthResponse` payload as `/register`.
+- **Error Codes:** `400 VALIDATION_FAILED`, `400 OAUTH2_ACCOUNT_ONLY` (Google-only account without password), `401 INVALID_CREDENTIALS`, `429 RATE_LIMIT_EXCEEDED`
+
+### `POST /api/v1/auth/refresh`
+- **Auth/Role Required:** Public (`permitAll`; requires refresh token in cookie or body)
+- **Request Headers / Cookies / Body:** Reads `bazaarly_refresh_token` cookie first, falling back to optional JSON body (`RefreshTokenRequest`); optional `X-Client-Type: mobile`.
+```json
+{
+  "refreshToken": "<opaque-refresh-token>"
+}
+```
+- **Success Response (`200 OK` + rotated `Set-Cookie: bazaarly_refresh_token=...`):** Same `AuthResponse` payload as `/register`.
+- **Error Codes:** `401 MISSING_REFRESH_TOKEN`, `401 INVALID_REFRESH_TOKEN`, `401 REFRESH_TOKEN_REUSED`, `401 REFRESH_TOKEN_EXPIRED`, `403 ACCOUNT_DISABLED`, `429 RATE_LIMIT_EXCEEDED`
+
+### `POST /api/v1/auth/logout`
+- **Auth/Role Required:** Public (`permitAll`)
+- **Request Cookies / Body:** Optional `bazaarly_refresh_token` cookie or `RefreshTokenRequest` JSON body (`{ "refreshToken": "..." }`).
+- **Success Response (`204 No Content`):** Revokes the matching refresh token if found and clears `bazaarly_refresh_token` (`Max-Age=0`).
+- **Error Codes:** `429 RATE_LIMIT_EXCEEDED`
+
+### `GET /api/v1/auth/me`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Request Headers/Params/Body:** `Authorization: Bearer <jwt>`
+- **Success Response (`200 OK`):**
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "fullName": "Aarav Sharma",
+  "email": "aarav@example.com",
+  "phoneNumber": "+91 9876543210",
+  "avatarUrl": null,
+  "authProvider": "LOCAL",
+  "role": "CUSTOMER"
+}
+```
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `404 USER_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+### Google OAuth2 Browser Flow (`GET /oauth2/authorization/google`, `GET /login/oauth2/code/google`)
+- **Auth/Role Required:** Public (`permitAll`)
+- **Behavior:** Authenticates via Google (`email`, `profile`), links or provisions an active `CUSTOMER` account (`CustomOAuth2UserService`), sets the `bazaarly_refresh_token` HttpOnly cookie (`OAuth2SuccessHandler`), and redirects (`302 Found`) to `${FRONTEND_URL}/oauth2/callback#accessToken=<jwt>`.
 
 ---
 
 ## Products
-*No endpoints implemented yet (`controllers/` package is currently empty). Underlying schema tables: `categories`, `products`, `product_images`, and `reviews`.*
+*No endpoints implemented yet (`controllers/` package is currently empty). `SecurityConfig` already permits `GET /api/v1/categories/**` and `GET /api/v1/products/**` (`permitAll`). Underlying schema tables: `categories`, `products`, `product_images`, and `reviews`.*
 
 ---
 
@@ -57,4 +179,4 @@
 ---
 
 ## Payments
-*No endpoints implemented yet (`controllers/` package is currently empty). `.env.example` includes `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` placeholders, and `orders` supports `STRIPE` and `COD` payment methods.*
+*No endpoints implemented yet (`controllers/` package is currently empty). `SecurityConfig` permits `/api/v1/webhooks/stripe` (`permitAll`), `.env.example` includes `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` placeholders, and `orders` supports `STRIPE` and `COD` payment methods.*

@@ -4,6 +4,39 @@ All notable changes to Bazaarly are documented in this file.
 
 ---
 
+## [2026-12-15] — Authentication, Security Filter Chain, Rate Limiting & Global Exception Handling
+
+### Summary of Changes
+- **Security Configuration & CORS (`SecurityConfig`, `PasswordEncoderConfig`) (uncommitted):**
+  - Updated `backend/src/main/java/com/bazaarly/bazaarlybackend/config/SecurityConfig.java` with `@EnableWebSecurity`, `@EnableMethodSecurity`, stateless `SessionCreationPolicy.STATELESS`, CORS (`appProperties.frontendUrl()`, `allowCredentials: true`), `ProblemDetail` `authenticationEntryPoint` / `accessDeniedHandler`, Google `oauth2Login`, role rules (`/api/v1/admin/**` → `ADMIN`, public auth/catalog/Stripe-webhook/observability routes), and `RateLimitFilter` + `JwtAuthenticationFilter`.
+  - Added `config/PasswordEncoderConfig.java` providing `BCryptPasswordEncoder(12)` and `AuthenticationManager`.
+- **Distributed Rate Limiting (`RateLimitConfig`, `RateLimitFilter`) (uncommitted):**
+  - Added `config/RateLimitConfig.java` wiring Lettuce `RedisClient`, `StatefulRedisConnection<String, byte[]>`, and Bucket4j `ProxyManager<String>` (`5m` expiration after refill).
+  - Added `security/RateLimitFilter.java` enforcing per-IP token buckets (`15 req/min` on `/api/v1/auth/**`, `120 req/min` on general routes, bypassing `/actuator`, `/swagger-ui`, `/v3/api-docs`) and returning `429` `ProblemDetail` with `Retry-After`.
+- **JWT, Cookie & Google OAuth2 Security (`security/`) (uncommitted):**
+  - Added `UserPrincipal`, `CustomUserDetailsService`, `JwtTokenProvider`, `JwtAuthenticationFilter`, `CookieUtil`, `CustomOAuth2UserService`, and `OAuth2SuccessHandler`.
+- **Auth DTOs, Services & Controller (`dto/auth/`, `services/`, `controllers/`) (uncommitted):**
+  - Added records `RegisterRequest`, `LoginRequest`, `RefreshTokenRequest`, `AuthResponse`, and `AuthUserDto`.
+  - Added `SessionTokenService` and `AuthService` implementing registration with auto-login, credential login, refresh token rotation with reuse detection, and logout.
+  - Added `controllers/AuthController.java` exposing `/api/v1/auth/register`, `/login`, `/refresh`, `/logout`, and `/me`.
+- **Global Exception Handling (`exceptions/`) (uncommitted):**
+  - Added `ApiException` (factory helpers for `400`, `401`, `403`, `404`, `409`) and `GlobalExceptionHandler` (`@RestControllerAdvice` returning RFC `ProblemDetail` with `errorCode`, `timestamp`, and validation `errors`).
+
+### Key Architectural Decisions
+- **Dual Web/Mobile Refresh Token Transport:** Browser clients receive opaque 64-byte refresh tokens in an `HttpOnly`, `SameSite=Strict` cookie (`bazaarly_refresh_token`, `Path=/api/v1/auth`), while `X-Client-Type: mobile` clients also receive `refreshToken` in `AuthResponse` JSON and may submit it via `RefreshTokenRequest`.
+- **SHA-256 Token Hashing & Fragment OAuth2 Redirect:** Refresh tokens are persisted only as SHA-256 hex digests in `refresh_tokens.token_hash`; `OAuth2SuccessHandler` passes the short-lived JWT in the URL fragment (`#accessToken=...`) so HTTP server/proxy logs never capture it.
+- **Standardized `ProblemDetail` Errors:** Both `@RestControllerAdvice` (`GlobalExceptionHandler`) and security/rate-limit filters (`SecurityConfig`, `RateLimitFilter`) emit `application/problem+json` payloads keyed by machine-readable `errorCode`s.
+
+### Technical Debt, Gaps & TODOs
+- **Transaction Rollback on Refresh Reuse / Expiry in `AuthService`:** `AuthService.refreshSession` is `@Transactional` and throws unchecked `ApiException` right after calling `refreshTokenRepository.revokeAllActiveByUserId(user.getId())` (reuse detection) or saving `storedToken.setRevoked(true)` (expired token). By default Spring rolls back unchecked `RuntimeException`s, undoing those revocations unless `noRollbackFor = ApiException.class` or a `REQUIRES_NEW` helper is used.
+- **CORS Exposed Header Mismatch:** `SecurityConfig` exposes `"RateLimit-Remaining"`, whereas `RateLimitFilter` writes `"X-Rate-Limit-Remaining"`, preventing browser CORS clients from reading the remaining token count.
+- **Filter Double-Registration Risk:** `RateLimitFilter` and `JwtAuthenticationFilter` are `@Component` `OncePerRequestFilter` beans, so Spring Boot also registers them in the global servlet filter chain in addition to `SecurityConfig` (should be disabled via `FilterRegistrationBean` if strict security-chain-only execution is desired).
+- **Misleading Method Name in `JwtTokenProvider`:** `JwtTokenProvider.getAccessExpirationMs()` divides by `1000L` and actually returns **seconds** (correctly matching `AuthResponse.expiresInSeconds`, despite the `Ms` suffix).
+- **OAuth2 Linking Edge Case:** `CustomOAuth2UserService.linkGoogleAccount` saves `providerId`/`avatarUrl` onto an existing user before `loadUser` checks `if (!user.isActive())`, and keeps `authProvider = LOCAL` for linked local accounts.
+- **Remaining Unpopulated Packages & Tests:** `mappers`, `seed` (admin seeder), `services/impl`, `services/dummy`, domain controllers (`categories`, `products`, `cart`, `orders`, `payments`, `reviews`), Cloudinary/Mailpit/Stripe services, `@Cacheable` Redis caching, and `web/` remain pending; no new automated unit/integration tests cover `AuthController` or security filters yet.
+
+---
+
 ## [2026-12-14] — JPA Persistence Layer: Entities, Enums, Auditing & Repositories
 
 ### Summary of Changes
