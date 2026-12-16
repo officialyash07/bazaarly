@@ -4,6 +4,33 @@ All notable changes to Bazaarly are documented in this file.
 
 ---
 
+## [2026-12-16] — User Profile & Address Management, Cloudinary Media Service & Startup Data Seeder
+
+### Summary of Changes
+- **Cloudinary Media Integration (`CloudinaryConfig`, `CloudinaryService`) (uncommitted):**
+  - Added `backend/src/main/java/com/bazaarly/bazaarlybackend/config/CloudinaryConfig.java` configuring the `Cloudinary` bean from `AppProperties.Cloudinary` (`secure: true`).
+  - Added `services/CloudinaryService.java` providing `uploadImage(MultipartFile, folder)` (validating non-empty files, `<= 5 MB`, and `image/jpeg`, `image/png`, `image/webp` into `bazaarly/<folder>`) and `deleteImage(publicId)`.
+- **User Profile & Address Book APIs (`dto/user/`, `UserService`, `UserController`, `UserAddressController`) (uncommitted):**
+  - Added DTO records under `dto/user/`: `UserProfileResponse`, `UpdateProfileRequest`, `ChangePasswordRequest`, `AddressRequest`, and `AddressResponse`.
+  - Added `services/UserService.java` implementing profile retrieval/updates, Cloudinary avatar replacement with previous asset cleanup, password change/initial-password setup with active refresh token revocation, and multi-address CRUD (max 10 addresses per user, automatic default promotion on first insert or default deletion).
+  - Added `controllers/UserController.java` (`/api/v1/users/me`, `/avatar`, `/password`) and `controllers/UserAddressController.java` (`/api/v1/users/me/addresses`, `/{addressId}`, `/{addressId}/default`).
+  - Updated `repositories/UserAddressRepository.java` to set `@Modifying(clearAutomatically = true, flushAutomatically = true)` on `clearDefaultForUser`.
+- **Startup Data Seeder (`DataSeeder`) (uncommitted):**
+  - Added `config/DataSeeder.java` (`CommandLineRunner`, `@Transactional`) seeding default `ADMIN` (`admin@bazaarly.com`) and demo `CUSTOMER` (`demo@bazaarly.com` with 2 Indore addresses), plus 5 active categories, 12 active products, and 2 active coupons (`WELCOME10`, `BAZAAR500`).
+
+### Key Architectural Decisions
+- **Local Placeholder Fallback for Cloudinary:** `CloudinaryService.uploadImage` returns a `placehold.co` URL with a `local_` public ID when `app.cloudinary.cloudName` is blank or starts with `your_`, allowing local avatar workflows without live Cloudinary credentials.
+- **OAuth2-Friendly Password Change & Session Revocation:** `UserService.changePassword` skips `currentPassword` verification when `user.getPasswordHash()` is blank (enabling Google OAuth2 users to set an initial password) and calls `refreshTokenRepository.revokeAllActiveByUserId(userId)` to force re-authentication of other sessions.
+- **Persistence-Context Safe Default Switching:** `UserAddressRepository.clearDefaultForUser` now clears and flushes the persistence context automatically so subsequent entity saves in the same transaction do not conflict with `uq_user_addresses_single_default`.
+
+### Technical Debt, Gaps & TODOs
+- **Invalid Derived Query Method in `UserAddressRepository`:** An unused `UUID user(User user);` method was added to `UserAddressRepository.java`, which can trigger a Spring Data JPA startup `QueryCreationException` (since `UserAddress.user` is a `User` entity, not a `UUID`) and should be removed.
+- **`DataSeeder` Ignores `AppProperties.Admin` & Sits in `config/`:** `DataSeeder` hardcodes `admin@bazaarly.com` / `Admin@1234` instead of reading `app.admin.*` (`ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_FULL_NAME`), leaves `seed/` empty, and nests coupon seeding inside `if (categoryRepository.count() == 0)` (so coupons will not seed if categories already exist).
+- **Minor Naming & Validation Edge Cases:** `UserProfileResponse` exposes `hashPassword` (typo for `hasPassword`); `CloudinaryService` validates `file.getContentType()` (client MIME header) rather than magic bytes; `UserService.updateAddress` ignores `isDefault: false` on an already-default address.
+- **Remaining Pending Modules & Tests:** Catalog, cart/wishlist, coupon, order, Stripe payment, and review controllers, Mailpit async email services, Redis `@Cacheable` caching, `web/` frontend, and automated unit/integration tests remain pending.
+
+---
+
 ## [2026-12-15] — Authentication, Security Filter Chain, Rate Limiting & Global Exception Handling
 
 ### Summary of Changes

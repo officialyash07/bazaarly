@@ -2,7 +2,7 @@
 
 Bazaarly is a multi-category full-stack e-commerce platform structured as a monorepo with a Spring Boot REST API (`backend/`) and a planned frontend web application (`web/`).
 
-> **Project Status:** Infrastructure bootstrap, Flyway `V1__init_schema.sql`, JPA auditing/entities/repositories, global `ProblemDetail` exception handling, Bucket4j/Redis rate limiting, and JWT + Google OAuth2 authentication (`AuthController`) are complete. Domain APIs (catalog, cart, orders, Stripe payments, reviews), Cloudinary/Mailpit services, admin seeder, and the frontend application (`web/`) are pending implementation.
+> **Project Status:** Infrastructure bootstrap, Flyway `V1__init_schema.sql`, JPA auditing/entities/repositories, global `ProblemDetail` exception handling, Bucket4j/Redis rate limiting, JWT + Google OAuth2 authentication (`AuthController`), Cloudinary media service (`CloudinaryService`), startup data seeding (`DataSeeder`), and User Profile & Address Book APIs (`UserController`, `UserAddressController`) are complete. Remaining domain APIs (catalog, cart, orders, Stripe payments, reviews), Mailpit email service, Redis `@Cacheable` caching, and the frontend application (`web/`) are pending implementation.
 
 ---
 
@@ -99,9 +99,11 @@ cd backend
 - [x] Authentication & Authorization (JWT access/refresh rotation, Google OAuth2, `CUSTOMER`/`ADMIN` RBAC, `AuthController`)
 - [x] Bucket4j + Redis distributed rate limiting filter (`RateLimitConfig`, `RateLimitFilter`)
 - [ ] Redis domain caching (`@Cacheable` / `@CacheEvict` in catalog & domain services)
-- [ ] Cloudinary media upload integration & Mailpit async email notifications
-- [ ] Admin super-user startup seeder (`app.admin.*`)
-- [ ] Domain APIs: Users & Addresses, Categories & Products, Cart & Wishlist, Coupons, Orders, Stripe Payments, Reviews
+- [x] Cloudinary media upload integration (`CloudinaryConfig`, `CloudinaryService` with local placeholder fallback)
+- [ ] Mailpit async email notifications (`spring.mail` configured; service/templates pending)
+- [x] Startup data seeder (`DataSeeder` seeding admin/demo users, addresses, 5 categories, 12 products, and 2 coupons; `app.admin.*` env binding pending)
+- [x] Domain API: Users & Addresses (`UserController`, `UserAddressController`, `UserService`)
+- [ ] Domain APIs: Categories & Products, Cart & Wishlist, Coupons, Orders, Stripe Payments, Reviews
 
 ### Frontend (`web/`)
 - [ ] Frontend project initialization in `web/`

@@ -4,7 +4,7 @@
 **OpenAPI Spec:** `/v3/api-docs`  
 **Swagger UI:** `/swagger-ui.html`
 
-> **Current Implementation Status:** Authentication (`AuthController` + Google OAuth2), Spring Boot Actuator, and SpringDoc OpenAPI endpoints are active (`SecurityConfig.java`). Distributed Bucket4j rate limiting (`RateLimitFilter`) and RFC `ProblemDetail` error responses (`GlobalExceptionHandler`) apply across API routes. Domain controllers for Products, Cart, Orders, and Payments are pending implementation.
+> **Current Implementation Status:** Authentication (`AuthController` + Google OAuth2), User Profile & Address Book (`UserController`, `UserAddressController`), Spring Boot Actuator, and SpringDoc OpenAPI endpoints are active (`SecurityConfig.java`). Distributed Bucket4j rate limiting (`RateLimitFilter`) and RFC `ProblemDetail` error responses (`GlobalExceptionHandler`) apply across API routes. Domain controllers for Products, Cart, Orders, and Payments are pending implementation.
 
 ---
 
@@ -163,20 +163,161 @@ Errors from controllers (`GlobalExceptionHandler`), security filters (`SecurityC
 
 ---
 
+## Users & Addresses
+
+All user profile and shipping address endpoints require a valid `Authorization: Bearer <accessToken>` header (any authenticated role).
+
+| Endpoint | Auth / Role Required | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/users/me` | Authenticated (`Bearer` JWT) | Get full profile details of the authenticated user |
+| `PUT /api/v1/users/me` | Authenticated (`Bearer` JWT) | Update personal profile fields (`fullName`, `phoneNumber`, `dateOfBirth`, `gender`) |
+| `POST /api/v1/users/me/avatar` | Authenticated (`Bearer` JWT) | Upload or replace profile avatar image (`multipart/form-data`) via Cloudinary |
+| `PATCH /api/v1/users/me/password` | Authenticated (`Bearer` JWT) | Change password (or set initial password for Google OAuth2 users) |
+| `GET /api/v1/users/me/addresses` | Authenticated (`Bearer` JWT) | List saved shipping addresses (`isDefault` first, then newest) |
+| `POST /api/v1/users/me/addresses` | Authenticated (`Bearer` JWT) | Add a shipping address (max 10 per user) |
+| `PUT /api/v1/users/me/addresses/{addressId}` | Authenticated (`Bearer` JWT) | Update an existing shipping address owned by the user |
+| `PATCH /api/v1/users/me/addresses/{addressId}/default` | Authenticated (`Bearer` JWT) | Set a saved address as the default checkout address |
+| `DELETE /api/v1/users/me/addresses/{addressId}` | Authenticated (`Bearer` JWT) | Delete a saved address and promote the next address if it was default |
+
+### `GET /api/v1/users/me`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Request Params/Headers/Body:** `Authorization: Bearer <jwt>`
+- **Success Response (`200 OK` — `UserProfileResponse`):**
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "fullName": "Rohan Verma",
+  "email": "demo@bazaarly.com",
+  "phoneNumber": "+919876456736",
+  "dateOfBirth": "1998-05-14",
+  "gender": "MALE",
+  "avatarUrl": "https://res.cloudinary.com/demo/image/upload/v1/bazaarly/avatars/avatar.png",
+  "authProvider": "LOCAL",
+  "role": "CUSTOMER",
+  "hashPassword": true,
+  "createdAt": "2026-12-16T12:00:00Z"
+}
+```
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `404 USER_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+### `PUT /api/v1/users/me`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Request Body (`UpdateProfileRequest`):**
+```json
+{
+  "fullName": "Rohan Verma",
+  "phoneNumber": "+919876456736",
+  "dateOfBirth": "1998-05-14",
+  "gender": "MALE"
+}
+```
+  - `fullName`: required, 2–120 chars; `phoneNumber`: optional (`^$|^[0-9+\-\s]{7,20}$`, blank clears value to `null`); `dateOfBirth`: optional, must be in the past (`@Past`); `gender`: optional (`MALE`, `FEMALE`, `OTHER`, `PREFER_NOT_TO_SAY`).
+- **Success Response (`200 OK`):** Updated `UserProfileResponse` JSON.
+- **Error Codes:** `400 VALIDATION_FAILED`, `401 AUTHENTICATION_REQUIRED`, `404 USER_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+### `POST /api/v1/users/me/avatar`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Request Headers & Body:** `Content-Type: multipart/form-data` with form field `file` (`image/jpeg`, `image/png`, or `image/webp`; max `5 MB`). Uploads to Cloudinary folder `bazaarly/avatars` (or returns a `placehold.co` URL when Cloudinary credentials are unconfigured) and deletes the previous Cloudinary asset if present.
+- **Success Response (`200 OK`):** Updated `UserProfileResponse` JSON containing the new `avatarUrl`.
+- **Error Codes:** `400 EMPTY_FILE`, `400 FILE_TOO_LARGE`, `400 UNSUPPORTED_FILE_TYPE`, `400 IMAGE_UPLOAD_FAILED`, `401 AUTHENTICATION_REQUIRED`, `404 USER_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+### `PATCH /api/v1/users/me/password`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Request Body (`ChangePasswordRequest`):**
+```json
+{
+  "currentPassword": "OldPassword1",
+  "newPassword": "NewPassword2"
+}
+```
+  - `currentPassword`: required when the user already has a password (`hashPassword: true`); omitted/optional when a Google OAuth2 user sets an initial password.
+  - `newPassword`: required, 8–72 chars, at least 1 lowercase, 1 uppercase, and 1 digit.
+- **Behavior & Success Response (`204 No Content`):** Updates `passwordHash` and revokes all active refresh tokens for the user.
+- **Error Codes:** `400 VALIDATION_FAILED`, `400 INVALID_CURRENT_PASSWORD`, `400 SAME_PASSWORD`, `401 AUTHENTICATION_REQUIRED`, `404 USER_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+### `GET /api/v1/users/me/addresses`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Request Params/Headers/Body:** `Authorization: Bearer <jwt>`
+- **Success Response (`200 OK` — `List<AddressResponse>`):**
+```json
+[
+  {
+    "id": "8a2f1c40-5b1e-4b92-9f44-1234567890ab",
+    "recipientName": "Rohan Verma",
+    "phoneNumber": "+919826012345",
+    "addressLine1": "402 Silver Oak Residency, Vijay Nagar",
+    "addressLine2": null,
+    "landmark": "Near C21 Mall",
+    "city": "Indore",
+    "state": "Madhya Pradesh",
+    "pincode": "452010",
+    "country": "India",
+    "addressType": "HOME",
+    "isDefault": true,
+    "updatedAt": "2026-12-16T12:00:00Z"
+  }
+]
+```
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `429 RATE_LIMIT_EXCEEDED`
+
+### `POST /api/v1/users/me/addresses`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Request Body (`AddressRequest`):**
+```json
+{
+  "recipientName": "Rohan Verma",
+  "phoneNumber": "+919826012345",
+  "addressLine1": "402 Silver Oak Residency, Vijay Nagar",
+  "addressLine2": "Flat 402",
+  "landmark": "Near C21 Mall",
+  "city": "Indore",
+  "state": "Madhya Pradesh",
+  "pincode": "452010",
+  "country": "India",
+  "addressType": "HOME",
+  "isDefault": true
+}
+```
+  - Required: `recipientName` (2–120), `phoneNumber` (`^[0-9+\-\s]{7,20}$`), `addressLine1` (max 255), `city` (max 100), `state` (max 100), `pincode` (`^[0-9A-Za-z\-\s]{4,12}$`).
+  - Optional: `addressLine2`, `landmark` (max 255), `country` (max 80, defaults to `"India"`), `addressType` (`HOME` | `WORK` | `OTHER`, defaults to `HOME`), `isDefault` (first saved address is always marked default). Max 10 addresses per user.
+- **Success Response (`201 Created`):** Created `AddressResponse` JSON.
+- **Error Codes:** `400 VALIDATION_FAILED`, `400 ADDRESS_LIMIT_REACHED`, `401 AUTHENTICATION_REQUIRED`, `404 USER_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+### `PUT /api/v1/users/me/addresses/{addressId}`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Path Params:** `addressId` (`UUID`)
+- **Request Body:** Same `AddressRequest` JSON as `POST /api/v1/users/me/addresses` (`isDefault: true` promotes this address and clears any previous default).
+- **Success Response (`200 OK`):** Updated `AddressResponse` JSON.
+- **Error Codes:** `400 VALIDATION_FAILED`, `401 AUTHENTICATION_REQUIRED`, `404 ADDRESS_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+### `PATCH /api/v1/users/me/addresses/{addressId}/default`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Path Params:** `addressId` (`UUID`)
+- **Success Response (`200 OK`):** Updated `AddressResponse` JSON with `"isDefault": true`.
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `404 ADDRESS_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+### `DELETE /api/v1/users/me/addresses/{addressId}`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Path Params:** `addressId` (`UUID`)
+- **Success Response (`204 No Content`):** Empty body. If the deleted address was default, the most recently created remaining address is promoted to default.
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `404 ADDRESS_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+---
+
 ## Products
-*No endpoints implemented yet (`controllers/` package is currently empty). `SecurityConfig` already permits `GET /api/v1/categories/**` and `GET /api/v1/products/**` (`permitAll`). Underlying schema tables: `categories`, `products`, `product_images`, and `reviews`.*
+*No endpoints implemented yet (`Category`/`Product`/`Review` controllers are pending). `SecurityConfig` already permits `GET /api/v1/categories/**` and `GET /api/v1/products/**` (`permitAll`). Underlying schema tables: `categories`, `products`, `product_images`, and `reviews`.*
 
 ---
 
 ## Cart
-*No endpoints implemented yet (`controllers/` package is currently empty). Underlying schema tables: `cart_items`, `wishlist_items`.*
+*No endpoints implemented yet. Underlying schema tables: `cart_items`, `wishlist_items`.*
 
 ---
 
 ## Orders
-*No endpoints implemented yet (`controllers/` package is currently empty). Underlying schema tables: `orders`, `order_items`, `user_addresses`, and `coupons`.*
+*No endpoints implemented yet. Underlying schema tables: `orders`, `order_items`, `user_addresses` (address book active under `/api/v1/users/me/addresses`), and `coupons`.*
 
 ---
 
 ## Payments
-*No endpoints implemented yet (`controllers/` package is currently empty). `SecurityConfig` permits `/api/v1/webhooks/stripe` (`permitAll`), `.env.example` includes `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` placeholders, and `orders` supports `STRIPE` and `COD` payment methods.*
+*No endpoints implemented yet. `SecurityConfig` permits `/api/v1/webhooks/stripe` (`permitAll`), `.env.example` includes `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` placeholders, and `orders` supports `STRIPE` and `COD` payment methods.*

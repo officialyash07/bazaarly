@@ -316,7 +316,7 @@ Product ratings and reviews (one per user per product).
 | --- | --- | --- | --- |
 | `users` | `User` | `UserRepository` | Case-insensitive email lookup/existence & name/email search (`Pageable`) |
 | `refresh_tokens` | `RefreshToken` | `RefreshTokenRepository` | `@Modifying` bulk revocation (`revokeAllActiveByUserId`) & cleanup (`deleteExpiredOrRevokedBefore`) |
-| `user_addresses` | `UserAddress` | `UserAddressRepository` | `@Modifying` `clearDefaultForUser` to uphold single-default invariant before updating default address |
+| `user_addresses` | `UserAddress` | `UserAddressRepository` | `@Modifying(clearAutomatically = true, flushAutomatically = true)` `clearDefaultForUser` to uphold single-default invariant before updating default address |
 | `categories` | `Category` | `CategoryRepository` | Self-referential `LAZY` `parent`, slug/name lookup, active list sorted by name |
 | `products` | `Product` | `ProductRepository` | `JpaSpecificationExecutor<Product>`, `@Version` lock, `@EntityGraph` (`category`, `images`), `findLowStockProducts`, native `searchFullText` matching `idx_products_fulltext_search` GIN index; Java field `discountedPercentage` maps to `discount_percentage` |
 | `product_images` | `ProductImage` | `ProductImageRepository` | Ordered `displayOrder ASC` gallery relationship from `Product` (`CascadeType.ALL`, `orphanRemoval = true`) |

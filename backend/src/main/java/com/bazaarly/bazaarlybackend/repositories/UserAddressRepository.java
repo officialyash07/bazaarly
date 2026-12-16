@@ -1,5 +1,6 @@
 package com.bazaarly.bazaarlybackend.repositories;
 
+import com.bazaarly.bazaarlybackend.entities.User;
 import com.bazaarly.bazaarlybackend.entities.UserAddress;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -22,7 +23,8 @@ public interface UserAddressRepository extends JpaRepository<UserAddress, UUID> 
 
     long countByUserId(UUID userId);
 
-    @Modifying
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update UserAddress ua set ua.isDefault = false where ua.user.id = :userId and ua.isDefault = true")
     int clearDefaultForUser(@Param("userId") UUID userId);
+
 }

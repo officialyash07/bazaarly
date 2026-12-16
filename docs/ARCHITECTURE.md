@@ -19,7 +19,7 @@ Bazaarly is organized as a two-part monorepo backed by containerized stateful in
                  +---------------------------+              +---------------+  +---------------+      +------------------------------+
                  | PostgreSQL 17 (:5431)     |              | Redis 7       |  | Mailpit       |      | External Services            |
                  | Flyway + JPA (validate)   |              | (:6379, AOF)  |  | (:1025 SMTP)  |      | Google OAuth2 (active),      |
-                 | 12 tables in V1 migration |              | Rate Limiter  |  | (:8025 Web)   |      | Cloudinary, Stripe (pending) |
+                 | 12 tables in V1 migration |              | Rate Limiter  |  | (:8025 Web)   |      | Cloudinary (active), Stripe (pending) |
                  +---------------------------+              +---------------+  +---------------+      +------------------------------+
 ```
 
@@ -54,14 +54,19 @@ bazaarly/
         │   │   ├── BackendApplication.java     # Main entrypoint (@EnableCaching, @EnableAsync)
         │   │   ├── config/
         │   │   │   ├── AppProperties.java      # Typed config record for app.jwt/cloudinary/admin/frontendUrl
+        │   │   │   ├── CloudinaryConfig.java   # Cloudinary SDK bean wired from AppProperties.cloudinary
+        │   │   │   ├── DataSeeder.java         # CommandLineRunner seeding admin/demo users, catalog & coupons
         │   │   │   ├── JpaAuditingConfig.java  # @EnableJpaAuditing for UTC Instant timestamps
         │   │   │   ├── PasswordEncoderConfig.java # BCryptPasswordEncoder(12) & AuthenticationManager
         │   │   │   ├── RateLimitConfig.java    # Lettuce RedisClient & Bucket4j ProxyManager<String>
         │   │   │   └── SecurityConfig.java     # Stateless filter chain, CORS, OAuth2, RBAC & ProblemDetail handlers
         │   │   ├── controllers/
-        │   │   │   └── AuthController.java     # /api/v1/auth/* (register, login, refresh, logout, me)
+        │   │   │   ├── AuthController.java     # /api/v1/auth/* (register, login, refresh, logout, me)
+        │   │   │   ├── UserAddressController.java # /api/v1/users/me/addresses/* (shipping address CRUD & default)
+        │   │   │   └── UserController.java     # /api/v1/users/me/* (profile, avatar upload, password change)
         │   │   ├── dto/
-        │   │   │   └── auth/                   # AuthResponse, AuthUserDto, LoginRequest, RefreshTokenRequest, RegisterRequest
+        │   │   │   ├── auth/                   # AuthResponse, AuthUserDto, LoginRequest, RefreshTokenRequest, RegisterRequest
+        │   │   │   └── user/                   # UserProfileResponse, UpdateProfileRequest, ChangePasswordRequest, AddressRequest/Response
         │   │   ├── entities/                   # JPA mapped superclasses & 12 domain entities
         │   │   │   └── enums/                  # 8 domain enums (UserRole, OrderStatus, etc.)
         │   │   ├── exceptions/
@@ -81,7 +86,9 @@ bazaarly/
         │   │   ├── seed/                       # [Scaffolded] Startup data seeders
         │   │   └── services/
         │   │       ├── AuthService.java        # Register, login, refresh rotation + reuse detection, logout
-        │   │       └── SessionTokenService.java # Access/refresh token issuance, DB persistence & cookie/mobile output
+        │   │       ├── CloudinaryService.java  # Image validation, upload & cleanup (with local placeholder fallback)
+        │   │       ├── SessionTokenService.java # Access/refresh token issuance, DB persistence & cookie/mobile output
+        │   │       └── UserService.java        # Profile updates, avatar replacement, password change & address book
         │   └── resources/
         │       ├── application.yaml            # Main Spring configuration
         │       └── db/migration/
@@ -119,8 +126,11 @@ bazaarly/
 2. `CustomOAuth2UserService.loadUser` normalizes the Google `email`, links `providerId` / `avatarUrl` if an account with that email already exists, or creates a new active `CUSTOMER` (`AuthProvider.GOOGLE`), blocking inactive users (`account_disabled`).
 3. `OAuth2SuccessHandler` issues JWT + refresh cookie via `SessionTokenService` and redirects to `${FRONTEND_URL}/oauth2/callback#accessToken=<jwt>` (fragment avoids server/proxy access logs).
 
-### Admin Seeding (Pending)
-- `AppProperties.Admin` binds `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and `ADMIN_FULL_NAME`, and `users.role` supports `CUSTOMER` / `ADMIN`, but the startup seeder under `seed/` is not yet implemented.
+### Startup Data Seeding (`DataSeeder`)
+- `config/DataSeeder.java` implements `CommandLineRunner` (`@Transactional`) and idempotently seeds baseline development data when missing:
+  - **Users & Addresses:** Creates `admin@bazaarly.com` (`ADMIN`) and `demo@bazaarly.com` (`CUSTOMER`, with 2 `UserAddress` entries) if those emails do not exist.
+  - **Catalog & Coupons:** When `categories` is empty, seeds 5 active categories, 12 active products, and (when `coupons` is empty) 2 active coupons (`WELCOME10`, `BAZAAR500`).
+- **Pending Wiring:** `AppProperties.Admin` (`ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_FULL_NAME`) is bound in `application.yaml`, but `DataSeeder` currently uses hardcoded credentials rather than reading `AppProperties.Admin`, and the `seed/` package remains empty.
 
 ---
 
@@ -148,7 +158,7 @@ bazaarly/
 | Integration | Purpose | Current State | Configuration Location |
 | --- | --- | --- | --- |
 | **Google OAuth2** | Social sign-in (`email`, `profile`) | Implemented via `CustomOAuth2UserService` & `OAuth2SuccessHandler` | `application.yaml`, `SecurityConfig.java` |
-| **Cloudinary** | Product, category, and user avatar image storage (`cloudinary-http5 2.6.0`) | Dependency & `AppProperties.Cloudinary` wired; service implementation pending. Schema stores both `*_url` and `*_public_id`. | `AppProperties.java` / `application.yaml` (`CLOUDINARY_*`) |
+| **Cloudinary** | Product, category, and user avatar image storage (`cloudinary-http5 2.6.0`) | Implemented via `CloudinaryConfig` & `CloudinaryService` (`bazaarly/<folder>`, JPEG/PNG/WebP `<= 5 MB`, delete helper, and `placehold.co` fallback when `cloudName` is blank or starts with `your_`). Active on user avatar uploads. | `CloudinaryConfig.java`, `CloudinaryService.java`, `AppProperties.java` (`CLOUDINARY_*`) |
 | **Stripe** | Card/online payment gateway (`STRIPE` payment method in `orders` table) | Placeholders (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`) exist in `.env.example`, `/api/v1/webhooks/stripe` is permitted in `SecurityConfig`, and `orders.payment_intent_id` exists in SQL; **no Stripe Maven dependency, YAML binding, or webhook code exists yet**. | `.env.example`, `SecurityConfig.java` |
 | **Redis + Bucket4j** | Distributed rate limiting & response caching (`bucket4j_jdk17-lettuce`) | Rate limiting active via `RateLimitConfig` & `RateLimitFilter`; `@Cacheable` domain caching still pending. | `docker-compose.yml`, `RateLimitConfig.java`, `RateLimitFilter.java` |
 | **Mailpit (SMTP)** | Local email testing for async transactional notifications | Container (`1025`/`8025`) & `spring.mail` configured; mail templates/services pending. | `docker-compose.yml`, `application.yaml` |
