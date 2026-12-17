@@ -4,7 +4,7 @@
 **OpenAPI Spec:** `/v3/api-docs`  
 **Swagger UI:** `/swagger-ui.html`
 
-> **Current Implementation Status:** Authentication (`AuthController` + Google OAuth2), User Profile & Address Book (`UserController`, `UserAddressController`), Public & Admin Catalog (`CatalogController`, `AdminCatalogController`), Spring Boot Actuator, and SpringDoc OpenAPI endpoints are active (`SecurityConfig.java`). Distributed Bucket4j rate limiting (`RateLimitFilter`) and RFC `ProblemDetail` error responses (`GlobalExceptionHandler`) apply across API routes. Domain controllers for Cart, Orders, Reviews, and Stripe Payments are pending implementation.
+> **Current Implementation Status:** All core backend API domains are active (`SecurityConfig.java`): Authentication (`AuthController` + Google OAuth2), User Profile & Address Book (`UserController`, `UserAddressController`), Public & Admin Catalog (`CatalogController`, `AdminCatalogController`), Product Reviews (`ReviewController`), Cart & Wishlist (`CartController`, `WishlistController`), Coupons (`CouponController`, `AdminCouponController`), Orders & Admin Analytics (`OrderController`, `AdminOrderController`, `AdminDashboardController`), Stripe Payment Webhooks (`StripeWebhookController`), Spring Boot Actuator, and SpringDoc OpenAPI. Distributed Bucket4j rate limiting (`RateLimitFilter`) and RFC `ProblemDetail` error responses (`GlobalExceptionHandler`) apply across API routes.
 
 ---
 
@@ -532,19 +532,412 @@ All admin catalog endpoints require `Authorization: Bearer <accessToken>` with `
 - **Success Response (`204 No Content`):** Deletes the `product_images` row and removes the Cloudinary asset.
 - **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `403 ACCESS_DENIED`, `404 IMAGE_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
 
-*Note: Product reviews endpoints remain pending (underlying schema table: `reviews`).*
+---
+
+## Product Reviews
+
+| Endpoint | Auth / Role Required | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/products/{slug}/reviews` | Public (`permitAll`) | List paginated reviews for an active product by slug |
+| `POST /api/v1/products/{productId}/reviews` | Authenticated (`Bearer` JWT) | Create a review for an active product (1 per user per product) |
+| `PUT /api/v1/reviews/{reviewId}` | Authenticated (`Bearer` JWT, owner) | Update the authenticated user's review and recalculate product rating |
+| `DELETE /api/v1/reviews/{reviewId}` | Authenticated (`Bearer` JWT, owner) | Delete the authenticated user's review and recalculate product rating |
+
+### `GET /api/v1/products/{slug}/reviews`
+- **Auth/Role Required:** Public (`permitAll` via `GET /api/v1/products/**`)
+- **Path & Query Params:** `slug` (`String`), `page` (`int`, default `0`, clamped `>= 0`), `size` (`int`, default `10`, clamped `1..50`)
+- **Success Response (`200 OK` — `PageResponse<ReviewResponse>`):**
+```json
+{
+  "content": [
+    {
+      "id": "4d3c2b10-1111-4222-9333-555555555555",
+      "productId": "7b1e2c30-8d4a-4e22-9b33-222222222222",
+      "userId": "550e8400-e29b-41d4-a716-446655440000",
+      "authorName": "Rohan Verma",
+      "rating": 5,
+      "title": "Excellent ANC",
+      "comment": "Battery life and noise cancellation are great.",
+      "verifiedPurchase": true,
+      "createdAt": "2026-12-17T10:00:00Z",
+      "updatedAt": "2026-12-17T10:00:00Z"
+    }
+  ],
+  "page": 0,
+  "size": 10,
+  "totalElements": 1,
+  "totalPages": 1,
+  "first": true,
+  "last": true
+}
+```
+- **Error Codes:** `404 PRODUCT_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+### `POST /api/v1/products/{productId}/reviews`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Path Params:** `productId` (`UUID`)
+- **Request Body (`ReviewRequest`):**
+```json
+{
+  "rating": 5,
+  "title": "Excellent ANC",
+  "comment": "Battery life and noise cancellation are great."
+}
+```
+  - `rating`: required (`1..5`); `title`: optional (`<= 150` chars); `comment`: optional (`<= 2000` chars). `verifiedPurchase` is set automatically when the user has a `DELIVERED` order containing the product.
+- **Success Response (`201 Created`):** `ReviewResponse` JSON; updates `products.review_count` and `products.average_rating`.
+- **Error Codes:** `400 VALIDATION_FAILED`, `400 PRODUCT_UNAVAILABLE`, `401 AUTHENTICATION_REQUIRED`, `404 PRODUCT_NOT_FOUND`, `404 USER_NOT_FOUND`, `409 REVIEW_ALREADY_EXISTS`, `429 RATE_LIMIT_EXCEEDED`
+
+### `PUT /api/v1/reviews/{reviewId}`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`, review owner only)
+- **Path Params:** `reviewId` (`UUID`)
+- **Request Body:** Same `ReviewRequest` JSON as `POST`.
+- **Success Response (`200 OK`):** Updated `ReviewResponse` JSON and recalculated product rating.
+- **Error Codes:** `400 VALIDATION_FAILED`, `401 AUTHENTICATION_REQUIRED`, `403 FORBIDDEN`, `404 REVIEW_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+### `DELETE /api/v1/reviews/{reviewId}`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`, review owner only)
+- **Path Params:** `reviewId` (`UUID`)
+- **Success Response (`204 No Content`):** Deletes the review and recalculates product rating.
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `403 FORBIDDEN`, `404 REVIEW_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
 
 ---
 
-## Cart
-*No endpoints implemented yet. Underlying schema tables: `cart_items`, `wishlist_items`.*
+## Cart & Wishlist
+
+All cart and wishlist endpoints require `Authorization: Bearer <accessToken>` (any authenticated role).
+
+### Shopping Cart (`CartController`)
+
+| Endpoint | Auth / Role Required | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/cart` | Authenticated (`Bearer` JWT) | Get current user's cart items, subtotal, and stock status |
+| `POST /api/v1/cart/items` | Authenticated (`Bearer` JWT) | Add a product or increment its cart quantity (max `50`) |
+| `PUT /api/v1/cart/items/{productId}` | Authenticated (`Bearer` JWT) | Set exact cart item quantity (max `50`) |
+| `DELETE /api/v1/cart/items/{productId}` | Authenticated (`Bearer` JWT) | Remove a single product from the cart |
+| `DELETE /api/v1/cart` | Authenticated (`Bearer` JWT) | Clear all items from the cart |
+| `POST /api/v1/cart/merge` | Authenticated (`Bearer` JWT) | Atomically merge guest cart items on login |
+
+#### `GET /api/v1/cart`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Success Response (`200 OK` — `CartResponse`):**
+```json
+{
+  "items": [
+    {
+      "id": "1a2b3c40-1111-4222-8333-666666666666",
+      "productId": "7b1e2c30-8d4a-4e22-9b33-222222222222",
+      "sku": "ELEC-WH1000XM5",
+      "title": "Sony WH-1000XM5 Wireless Headphones",
+      "slug": "sony-wh-1000xm5-wireless-headphones",
+      "thumbnailUrl": "https://res.cloudinary.com/demo/image/upload/v1/bazaarly/products/sony.jpg",
+      "unitPrice": 29990.00,
+      "discountedPrice": 26991.00,
+      "quantity": 2,
+      "lineTotal": 53982.00,
+      "availableStock": 25,
+      "inStock": true
+    }
+  ],
+  "totalItems": 2,
+  "subtotal": 53982.00,
+  "hasStockIssues": false
+}
+```
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `POST /api/v1/cart/items`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Request Body (`CartItemRequest`):**
+```json
+{
+  "productId": "7b1e2c30-8d4a-4e22-9b33-222222222222",
+  "quantity": 1
+}
+```
+  - `productId`: required `UUID`; `quantity`: integer `>= 1` (combined quantity capped at `50` and available stock).
+- **Success Response (`200 OK`):** Updated `CartResponse`.
+- **Error Codes:** `400 VALIDATION_FAILED`, `400 PRODUCT_UNAVAILABLE`, `400 CART_QUANTITY_LIMIT`, `400 OUT_OF_STOCK`, `400 INSUFFICIENT_STOCK`, `401 AUTHENTICATION_REQUIRED`, `404 PRODUCT_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `PUT /api/v1/cart/items/{productId}`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Path Params:** `productId` (`UUID`)
+- **Request Body (`UpdateCartItemRequest`):** `{ "quantity": 3 }` (`quantity >= 1`)
+- **Success Response (`200 OK`):** Updated `CartResponse`.
+- **Error Codes:** `400 VALIDATION_FAILED`, `400 PRODUCT_UNAVAILABLE`, `400 CART_QUANTITY_LIMIT`, `400 OUT_OF_STOCK`, `400 INSUFFICIENT_STOCK`, `401 AUTHENTICATION_REQUIRED`, `404 CART_ITEM_NOT_FOUND`, `404 PRODUCT_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `DELETE /api/v1/cart/items/{productId}` & `DELETE /api/v1/cart`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Success Response (`204 No Content`):** Removes the item (`DELETE /items/{productId}`) or empties the entire cart (`DELETE /api/v1/cart`).
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `404 CART_ITEM_NOT_FOUND` (single item), `429 RATE_LIMIT_EXCEEDED`
+
+#### `POST /api/v1/cart/merge`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Request Body (`MergeCartRequest`):**
+```json
+{
+  "items": [
+    { "productId": "7b1e2c30-8d4a-4e22-9b33-222222222222", "quantity": 2 }
+  ]
+}
+```
+  - Silently skips unknown, inactive, or out-of-stock products and caps merged quantities at `min(stockQuantity, 50)`.
+- **Success Response (`200 OK`):** Merged `CartResponse`.
+- **Error Codes:** `400 VALIDATION_FAILED`, `401 AUTHENTICATION_REQUIRED`, `429 RATE_LIMIT_EXCEEDED`
+
+### Wishlist (`WishlistController`)
+
+| Endpoint | Auth / Role Required | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/wishlist` | Authenticated (`Bearer` JWT) | List saved wishlist items ordered newest first |
+| `POST /api/v1/wishlist/{productId}` | Authenticated (`Bearer` JWT) | Add an active product to wishlist (idempotent) |
+| `DELETE /api/v1/wishlist/{productId}` | Authenticated (`Bearer` JWT) | Remove a product from wishlist |
+| `POST /api/v1/wishlist/merge` | Authenticated (`Bearer` JWT) | Merge guest wishlist product IDs into user wishlist |
+| `POST /api/v1/wishlist/{productId}/move-to-cart` | Authenticated (`Bearer` JWT) | Add `1` unit to cart and remove from wishlist |
+
+#### `GET /api/v1/wishlist` & `POST /api/v1/wishlist/{productId}`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Success Response:** `200 OK` (`GET`, `List<WishlistItemResponse>`) / `201 Created` (`POST`, `WishlistItemResponse`):
+```json
+{
+  "id": "2b3c4d50-1111-4222-8333-777777777777",
+  "productId": "7b1e2c30-8d4a-4e22-9b33-222222222222",
+  "sku": "ELEC-WH1000XM5",
+  "title": "Sony WH-1000XM5 Wireless Headphones",
+  "slug": "sony-wh-1000xm5-wireless-headphones",
+  "brand": "Sony",
+  "price": 29990.00,
+  "discountedPercentage": 10.00,
+  "discountedPrice": 26991.00,
+  "thumbnailUrl": "https://res.cloudinary.com/demo/image/upload/v1/bazaarly/products/sony.jpg",
+  "inStock": true,
+  "isActive": true,
+  "addedAt": "2026-12-17T10:00:00Z"
+}
+```
+- **Error Codes (`POST`):** `400 PRODUCT_UNAVAILABLE`, `401 AUTHENTICATION_REQUIRED`, `404 PRODUCT_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `DELETE /api/v1/wishlist/{productId}`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Success Response (`204 No Content`):** Empty body.
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `404 WISHLIST_ITEM_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `POST /api/v1/wishlist/merge`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Request Body (`MergeWishlistRequest`):** `{ "productIds": ["7b1e2c30-8d4a-4e22-9b33-222222222222"] }`
+- **Success Response (`200 OK`):** Updated `List<WishlistItemResponse>`.
+- **Error Codes:** `400 VALIDATION_FAILED`, `401 AUTHENTICATION_REQUIRED`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `POST /api/v1/wishlist/{productId}/move-to-cart`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Success Response (`200 OK`):** Updated `CartResponse` after adding `1` unit and deleting the wishlist item.
+- **Error Codes:** `400 PRODUCT_UNAVAILABLE`, `400 CART_QUANTITY_LIMIT`, `400 OUT_OF_STOCK`, `400 INSUFFICIENT_STOCK`, `401 AUTHENTICATION_REQUIRED`, `404 WISHLIST_ITEM_NOT_FOUND`, `404 PRODUCT_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+---
+
+## Coupons
+
+| Endpoint | Auth / Role Required | Purpose |
+| --- | --- | --- |
+| `POST /api/v1/coupons/validate` | Authenticated (`Bearer` JWT) | Validate a promo code against an order subtotal |
+| `GET /api/v1/admin/coupons` | `ADMIN` (`Bearer` JWT) | List all coupons paginated (`createdAt DESC`) |
+| `GET /api/v1/admin/coupons/{couponId}` | `ADMIN` (`Bearer` JWT) | Fetch a coupon by ID |
+| `POST /api/v1/admin/coupons` | `ADMIN` (`Bearer` JWT) | Create a promo coupon |
+| `PUT /api/v1/admin/coupons/{couponId}` | `ADMIN` (`Bearer` JWT) | Update a promo coupon |
+| `PATCH /api/v1/admin/coupons/{couponId}/status` | `ADMIN` (`Bearer` JWT) | Activate or deactivate a coupon (`?active=true\|false`) |
+| `DELETE /api/v1/admin/coupons/{couponId}` | `ADMIN` (`Bearer` JWT) | Delete a coupon |
+
+### `POST /api/v1/coupons/validate`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Request Body (`ValidateCouponRequest`):**
+```json
+{
+  "code": "WELCOME10",
+  "orderSubtotal": 8000.00
+}
+```
+- **Success Response (`200 OK` — `CouponValidationResponse`):**
+```json
+{
+  "code": "WELCOME10",
+  "description": "10% off on orders above 500 (max 500)",
+  "discountType": "PERCENTAGE",
+  "discountValue": 10.00,
+  "discountAmount": 500.00,
+  "finalSubtotal": 7500.00
+}
+```
+- **Error Codes:** `400 VALIDATION_FAILED`, `400 COUPON_CODE_REQUIRED`, `400 COUPON_INACTIVE`, `400 COUPON_NOT_YET_VALID`, `400 COUPON_EXPIRED`, `400 COUPON_USAGE_LIMIT_REACHED`, `400 COUPON_MIN_ORDER_NOT_MET`, `401 AUTHENTICATION_REQUIRED`, `404 COUPON_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+### Admin Coupons (`/api/v1/admin/coupons/**`)
+- **Auth/Role Required:** `ADMIN` (`Authorization: Bearer <accessToken>`)
+- **`GET /api/v1/admin/coupons` Query Params:** `page` (default `0`), `size` (default `20`, clamped `1..100`) → `PageResponse<CouponResponse>`.
+- **Request Body (`CouponRequest` for `POST` & `PUT`):**
+```json
+{
+  "code": "FESTIVE20",
+  "description": "20% off up to 1000",
+  "discountType": "PERCENTAGE",
+  "discountValue": 20.00,
+  "minOrderAmount": 1000.00,
+  "maxDiscountAmount": 1000.00,
+  "usageLimit": 500,
+  "validFrom": "2026-12-17T00:00:00Z",
+  "validUntil": "2027-01-31T23:59:59Z",
+  "isActive": true
+}
+```
+  - `code`: required, normalized uppercase (`<= 40`); `discountType`: `PERCENTAGE | FIXED_AMOUNT`; `discountValue >= 0.01` (`<= 100` for `PERCENTAGE`); `validUntil` must be strictly after `validFrom`.
+- **Success Response (`CouponResponse`):** `201 Created` (`POST`), `200 OK` (`GET`, `PUT`, `PATCH /status`), `204 No Content` (`DELETE`).
+- **Error Codes:** `400 VALIDATION_FAILED`, `400 INVALID_COUPON_DATES`, `400 INVALID_DISCOUNT_VALUE`, `401 AUTHENTICATION_REQUIRED`, `403 ACCESS_DENIED`, `404 COUPON_NOT_FOUND`, `409 COUPON_CODE_EXISTS`, `429 RATE_LIMIT_EXCEEDED`
 
 ---
 
 ## Orders
-*No endpoints implemented yet. Underlying schema tables: `orders`, `order_items`, `user_addresses` (address book active under `/api/v1/users/me/addresses`), and `coupons`.*
+
+### Customer Orders (`OrderController`)
+All customer order endpoints require `Authorization: Bearer <accessToken>`.
+
+| Endpoint | Auth / Role Required | Purpose |
+| --- | --- | --- |
+| `POST /api/v1/orders` | Authenticated (`Bearer` JWT) | Place an order from the current cart (COD or Stripe) |
+| `GET /api/v1/orders` | Authenticated (`Bearer` JWT) | List current user's paginated orders (`createdAt DESC`) |
+| `GET /api/v1/orders/{orderNumber}` | Authenticated (`Bearer` JWT) | Fetch full order details and line items by `orderNumber` |
+| `POST /api/v1/orders/{orderNumber}/cancel` | Authenticated (`Bearer` JWT) | Cancel an eligible order and restore product stock |
+
+#### `POST /api/v1/orders`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Request Body (`PlaceOrderRequest`):**
+```json
+{
+  "addressId": "8a2f1c40-5b1e-4b92-9f44-1234567890ab",
+  "paymentMethod": "STRIPE",
+  "couponCode": "WELCOME10"
+}
+```
+  - `addressId`: required `UUID` (owned by user); `paymentMethod`: required (`STRIPE` | `COD`); `couponCode`: optional `String`.
+  - Atomically decrements product stock, increments coupon `usedCount` if applicable, creates immutable `OrderItem` & `shippingAddressSnapshot` (`jsonb`) records, clears the cart, and initiates a Stripe `PaymentIntent` (`clientSecret` populated) when `paymentMethod == STRIPE`.
+- **Success Response (`201 Created` — `OrderResponse`):**
+```json
+{
+  "id": "c1d2e3f4-1111-4222-8333-888888888888",
+  "orderNumber": "BZ-2026-A1B2C3D4",
+  "orderStatus": "PENDING_PAYMENT",
+  "paymentMethod": "STRIPE",
+  "paymentStatus": "PENDING",
+  "paymentIntentId": "pi_dev_1234567890abcdef",
+  "clientSecret": "pi_dev_1234567890abcdef_secret_...",
+  "subtotalAmount": 26991.00,
+  "discountAmount": 500.00,
+  "shippingFee": 0.00,
+  "totalAmount": 26491.00,
+  "couponCodeSnapshot": "WELCOME10",
+  "shippingAddressSnapshot": {
+    "recipientName": "Rohan Verma",
+    "phoneNumber": "+919826012345",
+    "addressLine1": "402 Silver Oak Residency, Vijay Nagar",
+    "city": "Indore",
+    "state": "Madhya Pradesh",
+    "pincode": "452010",
+    "country": "India",
+    "addressType": "HOME"
+  },
+  "cancellationReason": null,
+  "items": [
+    {
+      "id": "d2e3f4a5-1111-4222-8333-999999999999",
+      "productId": "7b1e2c30-8d4a-4e22-9b33-222222222222",
+      "productTitleSnapshot": "Sony WH-1000XM5 Wireless Headphones",
+      "productImageSnapshot": "https://res.cloudinary.com/demo/image/upload/v1/bazaarly/products/sony.jpg",
+      "quantity": 1,
+      "unitPriceAtPurchase": 26991.00,
+      "lineTotal": 26991.00
+    }
+  ],
+  "createdAt": "2026-12-17T10:00:00Z",
+  "updatedAt": "2026-12-17T10:00:00Z"
+}
+```
+  *(For `COD`, `orderStatus` starts as `CONFIRMED` and `paymentIntentId` / `clientSecret` are `null`.)*
+- **Error Codes:** `400 VALIDATION_FAILED`, `400 EMPTY_CART`, `400 PRODUCT_UNAVAILABLE`, `400 STRIPE_ERROR`, `400 COUPON_*`, `401 AUTHENTICATION_REQUIRED`, `404 ADDRESS_NOT_FOUND`, `404 COUPON_NOT_FOUND`, `409 INSUFFICIENT_STOCK`, `409 COUPON_USAGE_LIMIT_REACHED`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `GET /api/v1/orders`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Query Params:** `page` (default `0`), `size` (default `10`, clamped `1..50`)
+- **Success Response (`200 OK`):** `PageResponse<OrderSummaryResponse>` (`id`, `orderNumber`, `orderStatus`, `paymentMethod`, `paymentStatus`, `totalAmount`, `itemCount`, `createdAt`).
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `GET /api/v1/orders/{orderNumber}`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Success Response (`200 OK`):** `OrderResponse` (`clientSecret` is `null`).
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `404 ORDER_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `POST /api/v1/orders/{orderNumber}/cancel`
+- **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Request Body (optional `CancelOrderRequest`):** `{ "reason": "Ordered by mistake" }` (`<= 500` chars)
+- **Behavior & Success Response (`200 OK`):** Permitted only while status is `PENDING_PAYMENT`, `CONFIRMED`, or `PROCESSING`; sets `orderStatus = CANCELLED`, flips `PAID` to `REFUNDED` locally, and restores product stock. Returns updated `OrderResponse`.
+- **Error Codes:** `400 VALIDATION_FAILED`, `400 ORDER_CANNOT_BE_CANCELLED`, `401 AUTHENTICATION_REQUIRED`, `404 ORDER_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+### Admin Orders & Dashboard (`AdminOrderController`, `AdminDashboardController`)
+All endpoints below require `Authorization: Bearer <accessToken>` with `ROLE_ADMIN`.
+
+| Endpoint | Auth / Role Required | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/admin/orders` | `ADMIN` (`Bearer` JWT) | List all orders with optional `status` filter |
+| `GET /api/v1/admin/orders/{orderNumber}` | `ADMIN` (`Bearer` JWT) | Get any order's full details by `orderNumber` |
+| `PATCH /api/v1/admin/orders/{orderNumber}/status` | `ADMIN` (`Bearer` JWT) | Transition order status following the state machine |
+| `GET /api/v1/admin/dashboard` | `ADMIN` (`Bearer` JWT) | Get revenue, order counts, low-stock alerts, and top sellers |
+
+#### `GET /api/v1/admin/orders` & `GET /api/v1/admin/orders/{orderNumber}`
+- **Query Params (list):** `status` (optional `OrderStatus`), `page` (default `0`), `size` (default `20`, clamped `1..100`).
+- **Success Response (`200 OK`):** `PageResponse<OrderSummaryResponse>` (list) / `OrderResponse` (detail).
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `403 ACCESS_DENIED`, `404 ORDER_NOT_FOUND` (detail), `429 RATE_LIMIT_EXCEEDED`
+
+#### `PATCH /api/v1/admin/orders/{orderNumber}/status`
+- **Request Body (`UpdateOrderStatusRequest`):** `{ "status": "SHIPPED", "reason": null }` (`status` required; `reason` optional `<= 500`).
+- **Behavior & Success Response (`200 OK`):** Validates `ALLOWED_TRANSITIONS`; restores stock and flips `PAID` → `REFUNDED` on `CANCELLED`; marks `COD` + `PENDING` payment as `PAID` on `DELIVERED`. Returns `OrderResponse`.
+- **Error Codes:** `400 VALIDATION_FAILED`, `400 INVALID_ORDER_STATUS_TRANSITION`, `401 AUTHENTICATION_REQUIRED`, `403 ACCESS_DENIED`, `404 ORDER_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `GET /api/v1/admin/dashboard`
+- **Success Response (`200 OK` — `DashboardSummaryResponse`):**
+```json
+{
+  "totalRevenue": 154990.00,
+  "totalOrders": 18,
+  "orderCountsByStatus": {
+    "PENDING_PAYMENT": 1,
+    "CONFIRMED": 4,
+    "PROCESSING": 2,
+    "SHIPPED": 3,
+    "DELIVERED": 7,
+    "CANCELLED": 1
+  },
+  "lowStockProducts": [],
+  "topSellingProducts": [
+    {
+      "productId": "7b1e2c30-8d4a-4e22-9b33-222222222222",
+      "title": "Sony WH-1000XM5 Wireless Headphones",
+      "unitsSold": 14,
+      "revenue": 377874.00
+    }
+  ]
+}
+```
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `403 ACCESS_DENIED`, `429 RATE_LIMIT_EXCEEDED`
 
 ---
 
-## Payments
-*No endpoints implemented yet. `SecurityConfig` permits `/api/v1/webhooks/stripe` (`permitAll`), `.env.example` includes `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` placeholders, and `orders` supports `STRIPE` and `COD` payment methods.*
+## Payments & Webhooks
+
+### `POST /api/v1/webhooks/stripe` (`StripeWebhookController`)
+- **Auth/Role Required:** Public (`permitAll` in `SecurityConfig`; verified via Stripe HMAC-SHA256 signature)
+- **Request Headers & Body:**
+  - Header `Stripe-Signature`: `t=<timestamp>,v1=<hmac_sha256_hex>` (signed payload is `<timestamp>.<raw_body>` using `STRIPE_WEBHOOK_SECRET`; omitted headers are skipped only when `STRIPE_WEBHOOK_SECRET` is blank or `whsec_placeholder`).
+  - Raw JSON Stripe event payload (`payment_intent.succeeded` → `PAID` + `CONFIRMED`; `payment_intent.payment_failed` / `payment_intent.canceled` → `FAILED` + `CANCELLED` + stock restoration).
+- **Success Response (`200 OK`):**
+```json
+{
+  "received": true
+}
+```
+- **Error Codes:** `400 INVALID_STRIPE_SIGNATURE`, `400 INVALID_WEBHOOK_PAYLOAD`, `429 RATE_LIMIT_EXCEEDED`

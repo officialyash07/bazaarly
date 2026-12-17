@@ -2,7 +2,7 @@
 
 Bazaarly is a multi-category full-stack e-commerce platform structured as a monorepo with a Spring Boot REST API (`backend/`) and a planned frontend web application (`web/`).
 
-> **Project Status:** Infrastructure bootstrap, Flyway `V1__init_schema.sql`, JPA auditing/entities/repositories, global `ProblemDetail` exception handling, Bucket4j/Redis rate limiting, JWT + Google OAuth2 authentication (`AuthController`), Cloudinary media service (`CloudinaryService`), startup data seeding (`DataSeeder`), User Profile & Address Book APIs (`UserController`, `UserAddressController`), and Public & Admin Catalog APIs (`CatalogController`, `AdminCatalogController`) are complete. Remaining domain APIs (cart/wishlist, coupons, orders, Stripe payments, reviews), Mailpit email service, Redis `@Cacheable` caching, and the frontend application (`web/`) are pending implementation.
+> **Project Status:** Core backend domain APIs are implemented—covering infrastructure bootstrap, Flyway `V1__init_schema.sql`, JPA auditing/entities/repositories, global `ProblemDetail` exception handling, Bucket4j/Redis rate limiting, JWT + Google OAuth2 authentication (`AuthController`), Cloudinary media service (`CloudinaryService`), startup data seeding (`DataSeeder`), User Profile & Address Book (`UserController`, `UserAddressController`), Public & Admin Catalog (`CatalogController`, `AdminCatalogController`), Cart & Wishlist (`CartController`, `WishlistController`), Coupons (`CouponController`, `AdminCouponController`), Orders & Admin Analytics (`OrderController`, `AdminOrderController`, `AdminDashboardController`), Stripe PaymentIntents & Webhooks (`PaymentService`, `StripeWebhookController`), Product Reviews (`ReviewController`), and unit/security tests (`CartServiceTest`, `CouponServiceTest`, `OrderServiceTest`, `AdminRbacSecurityTest`). Redis `@Cacheable` caching, Mailpit async email service, and the frontend application (`web/`) remain pending.
 
 ---
 
@@ -18,9 +18,10 @@ Bazaarly is a multi-category full-stack e-commerce platform structured as a mono
 | Caching & Rate Limiting | Spring Cache, Spring Data Redis, Bucket4j | Redis 7 (`redis:7-alpine`), Bucket4j `8.23.0` (Lettuce) |
 | Security & Auth | Spring Security, OAuth2 Client, JJWT | Google OAuth2 + JWT (`jjwt 0.13.0`) |
 | Media Storage | Cloudinary | `cloudinary-http5 2.6.0` |
+| Payments | Stripe API (REST + Webhooks) | Spring `RestClient` PaymentIntents + HMAC-SHA256 webhook verification (with local dev fallback) |
 | Transactional Email | Spring Mail + Mailpit | `axllent/mailpit:latest` (local SMTP) |
 | API Documentation | SpringDoc OpenAPI | `3.0.1` (Swagger UI) |
-| Build & Tooling | Maven Wrapper (`./mvnw`), Lombok | Validation, Actuator |
+| Build & Tooling | Maven Wrapper (`./mvnw`), Lombok | Validation, Actuator, JUnit 5 / Mockito / MockMvc (`maven.compiler.proc: full`) |
 
 ### Infrastructure (`docker-compose.yml`)
 - **PostgreSQL 17** (`bazaarly-postgres`) — primary relational datastore
@@ -104,7 +105,7 @@ cd backend
 - [x] Startup data seeder (`DataSeeder` seeding admin/demo users, addresses, 5 categories, 12 products, and 2 coupons; `app.admin.*` env binding pending)
 - [x] Domain API: Users & Addresses (`UserController`, `UserAddressController`, `UserService`)
 - [x] Domain API: Categories & Products (`CatalogController`, `AdminCatalogController`, `CatalogService`, `ProductSpecification`)
-- [ ] Domain APIs: Cart & Wishlist, Coupons, Orders, Stripe Payments, Reviews
+- [x] Domain APIs: Cart & Wishlist (`CartController`, `WishlistController`), Coupons (`CouponController`, `AdminCouponController`), Orders & Admin Analytics (`OrderController`, `AdminOrderController`, `AdminDashboardController`), Stripe Payments (`PaymentService`, `StripeWebhookController`), and Reviews (`ReviewController`)
 
 ### Frontend (`web/`)
 - [ ] Frontend project initialization in `web/`

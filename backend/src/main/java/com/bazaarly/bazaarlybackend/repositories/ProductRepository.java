@@ -57,11 +57,11 @@ public interface ProductRepository extends JpaRepository<Product, UUID>, JpaSpec
     @EntityGraph(attributePaths = {"category", "images"})
     Optional<Product> findBySlugAndIsActiveTrueAndCategoryIsActiveTrue(String slug);
 
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("UPDATE Product p SET p.stockQuantity = p.stockQuantity - :qty WHERE p.id = :productId AND p.isActive = true AND p.stockQuantity >= :qty")
     int decrementStockIfAvailable(@Param("productId") UUID productId, @Param("qty") int qty);
 
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("UPDATE Product p SET p.stockQuantity = p.stockQuantity + :qty WHERE p.id = :productId")
     int restoreStock(@Param("productId") UUID productId, @Param("qty") int qty);
 }

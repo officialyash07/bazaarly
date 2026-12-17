@@ -24,7 +24,9 @@ import javax.crypto.spec.SecretKeySpec;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -136,19 +138,19 @@ public class PaymentService {
         }
 
         String timestamp = null;
-        String v1Signature = null;
+        List<String> v1Signatures = new ArrayList<>();
         for (String part : sigHeader.split(",")) {
             String[] kv = part.trim().split("=", 2);
             if (kv.length == 2) {
                 if ("t".equals(kv[0])) {
                     timestamp = kv[1];
                 } else if ("v1".equals(kv[0])) {
-                    v1Signature = kv[1];
+                    v1Signatures.add(kv[1]);
                 }
             }
         }
 
-        if (timestamp == null || v1Signature == null) {
+        if (timestamp == null || v1Signatures.isEmpty()) {
             throw ApiException.badRequest("INVALID_STRIPE_SIGNATURE", "Malformed Stripe-Signature header.");
         }
 
@@ -156,9 +158,9 @@ public class PaymentService {
         String signedPayload = timestamp + "." + payload;
         String expectedSig = computeHmacSha256Hex(effectiveSecret, signedPayload);
 
-        boolean matches = MessageDigest.isEqual(
-                expectedSig.getBytes(StandardCharsets.UTF_8),
-                v1Signature.getBytes(StandardCharsets.UTF_8)
+        byte[] expectedBytes = expectedSig.getBytes(StandardCharsets.UTF_8);
+        boolean matches = v1Signatures.stream().anyMatch(sig ->
+                MessageDigest.isEqual(expectedBytes, sig.getBytes(StandardCharsets.UTF_8))
         );
         if (!matches) {
             throw ApiException.badRequest("INVALID_STRIPE_SIGNATURE", "Stripe webhook signature verification failed.");

@@ -4,6 +4,37 @@ All notable changes to Bazaarly are documented in this file.
 
 ---
 
+## [2026-12-17] — Cart, Wishlist, Coupons, Orders, Stripe Payments, Reviews, Admin Analytics & Backend Tests
+
+### Summary of Changes
+- **Stripe Configuration & Build Tooling (`1c68df9`):**
+  - Added `<maven.compiler.proc>full</maven.compiler.proc>` in `backend/pom.xml`, `AppProperties.Stripe` (`secretKey`, `webhookSecret`) in `config/AppProperties.java`, and `app.stripe.*` placeholders (`sk_test_placeholder`, `whsec_placeholder`) in `application.yaml`.
+  - Hardened `CloudinaryService.isPlaceholderConfig()` to check both `cloudName` and `apiKey` for blank, `your_*`, or `placeholder*` values and catch `RuntimeException` on upload failures.
+- **Repository Atomic Updates & Analytics Queries (`1c68df9`):**
+  - Extended `ProductRepository` (`decrementStockIfAvailable`, `restoreStock`), `CouponRepository` (`incrementUsedCountIfAvailable`), `OrderItemRepository` (`findTopSellingProducts`), `OrderRepository` (`findWithItemsByOrderNumber*`, `findWithItemsByPaymentIntentId`, `findByPaymentIntentId`, `findByOrderStatusOrderByCreatedAtDesc`, `findAllByOrderByCreatedAtDesc`, `countByOrderStatus`, `sumPaidRevenue`), and `ReviewRepository` (`@EntityGraph(attributePaths = {"user"})` on `findByProductIdOrderByCreatedAtDesc`).
+- **Shopping Cart, Wishlist & Coupons (`1c68df9`):**
+  - Added `dto/cart/`, `dto/wishlist/`, `CartService`, `WishlistService`, `CartController` (`/api/v1/cart/**`), and `WishlistController` (`/api/v1/wishlist/**`) supporting persistent cart/wishlist CRUD, `MAX_CART_ITEM_QUANTITY = 50`, atomic guest merge, and `move-to-cart`.
+  - Added `dto/coupon/`, `CouponService`, `CouponController` (`POST /api/v1/coupons/validate`), and `AdminCouponController` (`/api/v1/admin/coupons/**`) supporting `PERCENTAGE` (with optional `maxDiscountAmount`) and `FIXED_AMOUNT` coupons plus admin CRUD.
+- **Orders, Stripe PaymentIntents/Webhooks, Reviews & Admin Dashboard (`1c68df9`):**
+  - Added `dto/order/`, `OrderService`, `OrderController` (`/api/v1/orders/**`), and `AdminOrderController` (`/api/v1/admin/orders/**`) implementing transactional checkout, `BZ-<year>-<8-char-UUID>` order numbering, immutable `OrderItem` & `jsonb` address snapshots, customer cancellation, and state-machine status transitions.
+  - Added `PaymentService` and `StripeWebhookController` (`POST /api/v1/webhooks/stripe`) integrating Stripe PaymentIntents via Spring `RestClient` (`currency=inr`, with `pi_dev_*` local fallback) and HMAC-SHA256 `Stripe-Signature` verification.
+  - Added `dto/review/`, `dto/admin/`, `ReviewService`, `ReviewController` (`/api/v1/products/{slug}/reviews`, `/api/v1/products/{productId}/reviews`, `/api/v1/reviews/{reviewId}`), `AdminDashboardService`, and `AdminDashboardController` (`/api/v1/admin/dashboard`).
+- **Automated Tests (`1c68df9`):**
+  - Added `security/AdminRbacSecurityTest.java` (MockMvc RBAC/public/webhook checks) and Mockito unit test suites `services/CartServiceTest.java`, `services/CouponServiceTest.java`, and `services/OrderServiceTest.java`.
+
+### Key Architectural Decisions
+- **Atomic Database-Level Inventory & Coupon Guards:** `OrderService.placeOrder` reserves stock via `ProductRepository.decrementStockIfAvailable` and increments coupon usage via `CouponRepository.incrementUsedCountIfAvailable` in single conditional `UPDATE` statements (`409` on contention), avoiding lost updates under concurrent checkouts.
+- **SDK-Free Stripe Integration with Local Dev Fallback:** `PaymentService` uses Spring `RestClient` and JDK `Mac` (`HmacSHA256`) rather than adding a Stripe SDK dependency, generating `pi_dev_*` IDs and tolerating missing `Stripe-Signature` headers only when `app.stripe.*` uses placeholder values.
+- **Explicit Order State Machine & Idempotent Webhooks:** `OrderService.ALLOWED_TRANSITIONS` restricts admin status changes, restores stock on cancellations, and sets `COD` payments to `PAID` upon `DELIVERED`; `PaymentService` ignores duplicate `PAID`/`CANCELLED` webhook deliveries.
+
+### Technical Debt, Gaps & TODOs
+- **Pre-Existing JPQL Enum Literal in `OrderRepository.hasUserPurchasedProduct`:** Still uses unqualified `o.orderStatus = DELIVERED` (unlike `OrderItemRepository.findTopSellingProducts` and `OrderRepository.sumPaidRevenue`), which should be qualified or parameterized if strict JPQL validation fails.
+- **Stripe Refund, Timestamp Replay & Transaction Boundary Gaps:** Cancelling a `PAID` order in `OrderService` sets `PaymentStatus.REFUNDED` locally without calling Stripe's Refunds API and does not decrement `coupon.usedCount`; `OrderService.placeOrder` calls `paymentService.createPaymentIntent` inside `@Transactional`; `PaymentService.verifyStripeSignature` validates `t` + `v1` HMAC without checking a timestamp replay window.
+- **RBAC Consistency & Missing `clientSecret` Retry Path:** `AdminCouponController`, `AdminOrderController`, and `AdminDashboardController` rely solely on `SecurityConfig`'s `/api/v1/admin/**` matcher (omitting `@PreAuthorize("hasRole('ADMIN')")` used on `AdminCatalogController`); `OrderService.getOrderByNumber` always returns `clientSecret: null` with no endpoint to resume an unpaid `PENDING_PAYMENT` Stripe order.
+- **Remaining Pending Modules & Tests:** Redis `@Cacheable` caching, Mailpit async email notifications, `DataSeeder` `AppProperties.Admin` wiring, unit/integration tests for `AuthService`, `UserService`, `CatalogService`, `WishlistService`, `PaymentService`, and `ReviewService`, and the `web/` frontend remain pending.
+
+---
+
 ## [2026-12-17] — Public Storefront & Admin Catalog APIs, Dynamic Filtering & Cloudinary Catalog Media
 
 ### Summary of Changes

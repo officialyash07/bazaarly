@@ -17,7 +17,7 @@ public interface CouponRepository extends JpaRepository<Coupon, UUID> {
 
     boolean existsByCodeIgnoreCase(String code);
 
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Modifying(flushAutomatically = true)
     @Query("UPDATE Coupon c SET c.usedCount = c.usedCount + 1 WHERE c.id = :couponId AND (c.usageLimit IS NULL OR c.usedCount < c.usageLimit)")
     int incrementUsedCountIfAvailable(@Param("couponId") UUID couponId);
 }
