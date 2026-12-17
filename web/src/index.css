@@ -1,0 +1,108 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --bg-canvas: #F7F5F0;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #EFECE6;
+  --bg-inverse: #141413;
+  --border-subtle: #E4E0D8;
+  --border-strong: #C8C2B6;
+  --text-primary: #141413;
+  --text-secondary: #57534E;
+  --text-muted: #8A847C;
+  --text-inverse: #F7F5F0;
+  --accent-primary: #B8502C;
+  --accent-hover: #9A3F20;
+  --accent-soft: #F6E9E4;
+  --status-success: #1D6F42;
+  --status-success-soft: #E8F5EE;
+  --status-warning: #B45309;
+  --status-warning-soft: #FEF3C7;
+  --status-error: #B91C1C;
+  --status-error-soft: #FEF2F2;
+  --skeleton-base: #EAE6DF;
+  --skeleton-shimmer: #F4F1EC;
+}
+
+.dark {
+  --bg-canvas: #0E0E0D;
+  --bg-surface: #171715;
+  --bg-elevated: #21201E;
+  --bg-inverse: #F5F2EB;
+  --border-subtle: #2A2926;
+  --border-strong: #3E3C37;
+  --text-primary: #F5F2EB;
+  --text-secondary: #A8A29E;
+  --text-muted: #78716C;
+  --text-inverse: #141413;
+  --accent-primary: #E06D44;
+  --accent-hover: #EC835D;
+  --accent-soft: #2E1C16;
+  --status-success: #34D399;
+  --status-success-soft: #0D291E;
+  --status-warning: #FBBF24;
+  --status-warning-soft: #2B210B;
+  --status-error: #F87171;
+  --status-error-soft: #2D1212;
+  --skeleton-base: #21201E;
+  --skeleton-shimmer: #2C2B28;
+}
+
+@layer base {
+  html {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+  }
+
+  a[href],
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled {
+    cursor: not-allowed;
+  }
+}
+
+.font-serif-display {
+  font-family: 'Instrument Serif', Georgia, serif;
+}
+
+.font-mono-code {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+}
+
+@keyframes bazaarly-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--skeleton-base) 25%,
+    var(--skeleton-shimmer) 50%,
+    var(--skeleton-base) 75%
+  );
+  background-size: 200% 100%;
+  animation: bazaarly-shimmer 1.6s infinite linear;
+}

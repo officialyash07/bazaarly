@@ -4,6 +4,30 @@ All notable changes to Bazaarly are documented in this file.
 
 ---
 
+## [2026-12-17] — React + TypeScript Frontend (`web/`), Location/Pincode Proxy & Public Active Coupons
+
+### Summary of Changes
+- **Frontend Application (`web/`) (uncommitted):**
+  - Scaffolded React 19 + TypeScript (`strict`, `oxlint` clean) + Vite 8 + Tailwind CSS v4 (`@tailwindcss/vite`) inside `web/` with `Warm Alabaster` Light Mode and `Obsidian Studio` Dark Mode CSS variable tokens (`web/src/index.css`, `web/index.html` pre-render theme script, `ThemeToggle.tsx`).
+  - Implemented Axios client (`web/src/lib/axios.ts`) with `withCredentials: true`, `15s` timeout, single-flight `401` refresh queue, `429 Retry-After` parsing, and RFC 7807 `ProblemDetail` normalization.
+  - Built Redux Toolkit slices (`authSlice`, `themeSlice`, `guestCartSlice`, `guestWishlistSlice`, `uiSlice`), TanStack Query client (`queryClient.ts`), and `useCompleteAuth` guest-to-user merge on login/register/OAuth2.
+  - Built lazy-loaded pages (`App.tsx`): `HomePage` (hero, categories, curated grid, testimonials), `CatalogPage` (URL-synced filters, debounced search & `PriceRangeSlider`), `ProductDetailPage` (gallery sorted by `isPrimary`, `StockBadge`, interactive star rating & reviews), `CartPage` + `CartDrawer`, `CheckoutPage` (address book picker, add address modal with pincode auto-fill, Stripe/COD, throttled submit), `LoginPage`, `RegisterPage`, `OAuth2CallbackPage`, `AccountPage` (profile/avatar upload, password change, address book, wishlist, orders), `OrderDetailPage`, and `AdminPage` (`/admin` KPIs, low-stock alerts, products/categories CRUD + Cloudinary uploads, orders status transitions, coupons CRUD).
+  - Added reusable UX components: `PasswordInput` (show/hide toggle), `PhoneInput` (searchable 250-country dial-code dropdown), `PriceRangeSlider`, and numeric-only input sanitization (`sanitizeDigitsOnly`, `sanitizePhoneInput`).
+- **Backend Location Proxy & Public Coupons (`backend/`) (uncommitted):**
+  - Added `COUNTRY_STATE_CITY_API_KEY` to `.env.example`, `application.yaml`, and `AppProperties.java`.
+  - Added `controllers/LocationController.java` (`/api/v1/locations/**`, `permitAll` in `SecurityConfig`) proxying CountryStateCity API (`/countries`, `/states`, `/cities`) and OpenStreetMap Nominatim (`/pincode/{pincode}`).
+  - Added `CouponRepository.findActiveAvailableCoupons` and `GET /api/v1/coupons/active` in `CouponController.java` (returning up to 2 random active coupons for `Footer.tsx`).
+
+### Key Architectural Decisions
+- **Server-Side Location Proxy:** Proxied CountryStateCity through `LocationController` rather than calling it directly from `web/`, keeping `COUNTRY_STATE_CITY_API_KEY` out of the client bundle and avoiding browser CORS issues.
+- **Nominatim Fallback for Indian Pincodes:** Switched `/api/v1/locations/pincode/{pincode}` from `api.postalpincode.in` (expired SSL certificate) to OpenStreetMap Nominatim (`User-Agent: BazaarlyCommerce/1.0`) with graceful empty-map fallback on upstream errors.
+
+### Technical Debt, Gaps & TODOs
+- **`LocationController` Caching:** `LocationController` currently calls CountryStateCity and Nominatim on each request without `@Cacheable` Redis caching; adding a Spring `@Service` with `@Cacheable` will reduce upstream latency and API quota usage.
+- **Header Promo Strip vs. Dynamic Footer:** `Footer.tsx` fetches `/api/v1/coupons/active` dynamically, while `Header.tsx` still displays a static `WELCOME10` banner text.
+
+---
+
 ## [2026-12-17] — Cart, Wishlist, Coupons, Orders, Stripe Payments, Reviews, Admin Analytics & Backend Tests
 
 ### Summary of Changes

@@ -8,7 +8,8 @@ public record AppProperties(
         Cloudinary cloudinary,
         Admin admin,
         Stripe stripe,
-        String frontendUrl
+        String frontendUrl,
+        String countryStateCityApiKey
 ) {
     public record Jwt(
             String secret,

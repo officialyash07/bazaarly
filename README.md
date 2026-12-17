@@ -1,8 +1,8 @@
 # Bazaarly
 
-Bazaarly is a multi-category full-stack e-commerce platform structured as a monorepo with a Spring Boot REST API (`backend/`) and a planned frontend web application (`web/`).
+Bazaarly is a multi-category full-stack e-commerce platform structured as a monorepo with a Spring Boot REST API (`backend/`) and a React + TypeScript storefront & admin web application (`web/`).
 
-> **Project Status:** Core backend domain APIs are implemented—covering infrastructure bootstrap, Flyway `V1__init_schema.sql`, JPA auditing/entities/repositories, global `ProblemDetail` exception handling, Bucket4j/Redis rate limiting, JWT + Google OAuth2 authentication (`AuthController`), Cloudinary media service (`CloudinaryService`), startup data seeding (`DataSeeder`), User Profile & Address Book (`UserController`, `UserAddressController`), Public & Admin Catalog (`CatalogController`, `AdminCatalogController`), Cart & Wishlist (`CartController`, `WishlistController`), Coupons (`CouponController`, `AdminCouponController`), Orders & Admin Analytics (`OrderController`, `AdminOrderController`, `AdminDashboardController`), Stripe PaymentIntents & Webhooks (`PaymentService`, `StripeWebhookController`), Product Reviews (`ReviewController`), and unit/security tests (`CartServiceTest`, `CouponServiceTest`, `OrderServiceTest`, `AdminRbacSecurityTest`). Redis `@Cacheable` caching, Mailpit async email service, and the frontend application (`web/`) remain pending.
+> **Project Status:** Core backend domain APIs and the `web/` React + TypeScript frontend are implemented—covering infrastructure bootstrap, Flyway `V1__init_schema.sql`, JPA auditing/entities/repositories, global `ProblemDetail` exception handling, Bucket4j/Redis rate limiting, JWT + Google OAuth2 authentication (`AuthController`), Cloudinary media service (`CloudinaryService`), startup data seeding (`DataSeeder`), User Profile & Address Book (`UserController`, `UserAddressController`), Public & Admin Catalog (`CatalogController`, `AdminCatalogController`), Cart & Wishlist (`CartController`, `WishlistController`), Coupons (`CouponController`, `AdminCouponController`), Orders & Admin Analytics (`OrderController`, `AdminOrderController`, `AdminDashboardController`), Stripe PaymentIntents & Webhooks (`PaymentService`, `StripeWebhookController`), Product Reviews (`ReviewController`), Location/Pincode Proxy (`LocationController`), unit/security tests, and the dual-theme `web/` storefront, checkout, account, and admin console. Redis `@Cacheable` caching and Mailpit async email service remain pending.
 
 ---
 
@@ -29,7 +29,13 @@ Bazaarly is a multi-category full-stack e-commerce platform structured as a mono
 - **Mailpit** (`bazaarly-mailpit`) — local SMTP capture (`1025`) and web inbox (`8025`)
 
 ### Frontend (`web/`)
-- Planned for Phase B (`FRONTEND_URL=http://localhost:5173` configured in `.env.example`; `web/` directory is currently empty).
+| Layer | Technology | Version / Notes |
+| --- | --- | --- |
+| Core & Build | React, TypeScript, Vite | React `19.3`, TypeScript `~7.0` (`strict`), Vite `8.4` |
+| Styling | Tailwind CSS | `4.3` (`@tailwindcss/vite`) with Light/Dark CSS variables |
+| Routing | React Router | `7.18` (lazy-loaded routes, `ProtectedRoute`, `AdminRoute`) |
+| State & Data | Redux Toolkit, TanStack Query, Axios | Client/UI state + server cache, optimistic updates, single-flight refresh |
+| Forms & Icons | React Hook Form, Zod, Lucide React | Schema-validated forms matching backend DTO rules |
 
 ---
 
@@ -51,7 +57,7 @@ Key environment groups in `.env.example`:
 - **Redis:** `REDIS_HOST`, `REDIS_PORT` (default `6379`)
 - **Mailpit:** `MAIL_HOST`, `MAIL_PORT` (default `1025`)
 - **JWT:** `JWT_SECRET` (256-bit / 32+ chars), `JWT_ACCESS_EXPIRATION_MS`, `JWT_REFRESH_EXPIRATION_MS`, `COOKIE_SECURE`
-- **Third-Party:** `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `CLOUDINARY_*`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`
+- **Third-Party:** `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `CLOUDINARY_*`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `COUNTRY_STATE_CITY_API_KEY`
 - **Admin Seed & CORS:** `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_FULL_NAME`, `FRONTEND_URL`
 
 ### 2. Start Infrastructure Services
@@ -75,7 +81,16 @@ cd backend
 ./mvnw test
 ```
 
-### 4. Verify Local Endpoints
+### 4. Run the Frontend (`web/`)
+```bash
+cd web
+cp .env.example .env
+npm install
+npm run dev
+```
+The frontend dev server runs on `http://localhost:5173` and connects to `VITE_API_BASE_URL=http://localhost:8080/api/v1`.
+
+### 5. Verify Local Endpoints
 - **Actuator Health:** `http://localhost:8080/actuator/health`
 - **Actuator Info:** `http://localhost:8080/actuator/info`
 - **Swagger UI:** `http://localhost:8080/swagger-ui.html`
@@ -108,8 +123,8 @@ cd backend
 - [x] Domain APIs: Cart & Wishlist (`CartController`, `WishlistController`), Coupons (`CouponController`, `AdminCouponController`), Orders & Admin Analytics (`OrderController`, `AdminOrderController`, `AdminDashboardController`), Stripe Payments (`PaymentService`, `StripeWebhookController`), and Reviews (`ReviewController`)
 
 ### Frontend (`web/`)
-- [ ] Frontend project initialization in `web/`
-- [ ] Storefront UI, auth flows, cart/checkout, and admin dashboard
+- [x] Frontend project initialization in `web/`
+- [x] Storefront UI, auth flows, cart/checkout, and admin dashboard
 
 ---
 

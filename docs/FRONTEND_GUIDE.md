@@ -1,6 +1,6 @@
 # Frontend Guide
 
-> **Current Implementation Status:** The `web/` directory is currently empty (`Phase B` in `.gitignore`). No frontend framework, dependencies, components, routes, state stores, or API clients exist in the repository yet.
+> **Current Implementation Status:** The `web/` React 19 + TypeScript + Vite 8 application is implemented with a dual-theme editorial design system (`Warm Alabaster` Light Mode + `Obsidian Studio` Dark Mode), Redux Toolkit client/UI state, TanStack Query server state, React Router lazy-loaded routes, Axios single-flight refresh, and React Hook Form + Zod validation.
 
 ---
 
@@ -8,6 +8,7 @@
 
 | Setting / File | Value / Behavior | Location |
 | --- | --- | --- |
+| `VITE_API_BASE_URL` | `http://localhost:8080/api/v1` (Axios `baseURL`) | `web/.env.example`, `web/src/lib/axios.ts` |
 | `FRONTEND_URL` | `http://localhost:5173` (standard Vite dev server origin) | `.env.example`, `application.yaml` (`app.frontend-url`), `AppProperties.java` (`frontendUrl`) |
 | `.gitignore` (Phase B rules) | Ignores `node_modules/`, `dist/`, `npm-debug.log*` | `.gitignore` |
 | Backend CORS | Configured in `SecurityConfig.corsConfigurationSource()`: allows `appProperties.frontendUrl()`, `allowCredentials: true`, methods `GET/POST/PUT/PATCH/DELETE/OPTIONS`, headers `Authorization`, `Content-Type`, `X-Client-Type`, `X-Requested-With`, exposed headers `RateLimit-Remaining`, `Retry-After` | `backend/src/main/java/com/bazaarly/bazaarlybackend/config/SecurityConfig.java` |
@@ -16,13 +17,24 @@
 ---
 
 ## Component Hierarchy
-*Not yet implemented — `web/` contains no source files.*
+- **Layout (`web/src/components/layout/`):** `StorefrontLayout` (sticky `Header`, `Outlet` wrapped in `ErrorBoundary`, `Footer` with live `/api/v1/coupons/active`, `CartDrawer`, throttled back-to-top button), `ProtectedRoute`, `AdminRoute`.
+- **UI Primitives (`web/src/components/ui/`):** `Button`, `Badge` / `StockBadge` / `OrderStatusBadge`, `ProductCard` (with hover prefetch and `onError` fallback), `PasswordInput` (show/hide toggle), `PhoneInput` (searchable country & dial-code dropdown via `/api/v1/locations/countries`), `PriceRangeSlider` (dual-thumb range slider), `ThemeToggle`, `Skeleton`, `ToastContainer`, `ErrorBoundary`.
+- **Custom Hooks (`web/src/hooks/`):** `useDebounce` (catalog search & price slider) and `useThrottle` / `useThrottledCallback` (scroll listeners and checkout submission protection).
 
 ## Routing Structure
-*Not yet implemented — `web/` contains no source files.*
+All page modules are code-split via `React.lazy()` + `<Suspense>` in `web/src/App.tsx` (keeping `/admin` out of the storefront bundle):
+- Public Storefront (`StorefrontLayout`): `/`, `/catalog` (URL-synced filters), `/products/:slug`, `/cart`, `/login`, `/register`, `/oauth2/callback`, `*` (`NotFoundPage`).
+- Authenticated (`ProtectedRoute`): `/checkout`, `/account`, `/account/addresses`, `/account/wishlist`, `/account/orders`, `/account/orders/:orderNumber`.
+- Admin (`AdminRoute`, requires `ROLE_ADMIN`): `/admin` (`AdminPage` — KPIs, low-stock alerts, products/categories CRUD + Cloudinary uploads, orders status transitions, coupons CRUD).
 
 ## State Management Flow
-*Not yet implemented — `web/` contains no source files.*
+- **Redux Toolkit (`web/src/app/store.ts`):**
+  - `authSlice`: in-memory `accessToken`, `user`, `isAuthenticated`, `isBootstrapping` (restored on startup via `POST /api/v1/auth/refresh`).
+  - `themeSlice`: `light | dark | system` persisted in `localStorage` (`bazaarly_theme`) and paired with a pre-render script in `web/index.html` to prevent theme flash.
+  - `guestCartSlice` & `guestWishlistSlice`: persisted in `localStorage` for unauthenticated visitors and merged atomically via `useCompleteAuth` (`POST /api/v1/cart/merge`, `POST /api/v1/wishlist/merge`) after login, registration, or Google OAuth2.
+  - `uiSlice`: `cartDrawerOpen`, `mobileNavOpen`, `mobileFilterOpen`, `toasts`.
+- **TanStack Query (`web/src/lib/queryClient.ts`):** Manages server state for categories, filtered products, product details, reviews, cart, wishlist (optimistic updates + rollback), addresses, orders, locations, and admin analytics.
+- **Axios Client (`web/src/lib/axios.ts`):** `withCredentials: true`, `15s` timeout, single-flight `401` refresh queue, `429 Retry-After` parsing, and RFC 7807 `ProblemDetail` normalization.
 
 ## API Integration Patterns
 *`web/` contains no frontend source files yet, but the backend authentication & CORS contract is active on port `8080` (`server.port: 8080`, OpenAPI spec at `/v3/api-docs`):*

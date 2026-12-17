@@ -11,7 +11,7 @@ Bazaarly is organized as a two-part monorepo backed by containerized stateful in
 ```text
 +-------------------+     HTTP/REST + CORS (Auth active)     +-----------------------------------+
 |  Frontend (web/)  | -------------------------------------> |   Spring Boot Backend (port 8080) |
-|  [Not yet built]  |    CORS: FRONTEND_URL (:5173)          |   Java 25 / Spring Boot 4.2.0     |
+|  React 19 + Vite  |    CORS: FRONTEND_URL (:5173)          |   Java 25 / Spring Boot 4.2.0     |
 +-------------------+                                        +-----------------------------------+
                                                                |        |          |          |
                                +-------------------------------+        |          |          +-----------------------+
@@ -69,7 +69,8 @@ bazaarly/
         │   │   │   ├── AuthController.java     # /api/v1/auth/* (register, login, refresh, logout, me)
         │   │   │   ├── CartController.java     # /api/v1/cart/* (cart CRUD & atomic guest cart merge)
         │   │   │   ├── CatalogController.java  # /api/v1/categories/* & /api/v1/products/* (public catalog)
-        │   │   │   ├── CouponController.java   # /api/v1/coupons/validate (coupon validation & discount calc)
+        │   │   │   ├── CouponController.java   # /api/v1/coupons/{active,validate} (public active list + validation)
+        │   │   │   ├── LocationController.java # /api/v1/locations/* (CountryStateCity & Nominatim pincode proxy)
         │   │   │   ├── OrderController.java    # /api/v1/orders/* (checkout, history, details, cancellation)
         │   │   │   ├── ReviewController.java   # /api/v1/products/*/reviews & /api/v1/reviews/*
         │   │   │   ├── StripeWebhookController.java # /api/v1/webhooks/stripe (Stripe PaymentIntent webhooks)

@@ -739,6 +739,7 @@ All cart and wishlist endpoints require `Authorization: Bearer <accessToken>` (a
 
 | Endpoint | Auth / Role Required | Purpose |
 | --- | --- | --- |
+| `GET /api/v1/coupons/active` | Public (`permitAll`) | Fetch up to 2 random active, non-expired, available promo coupons |
 | `POST /api/v1/coupons/validate` | Authenticated (`Bearer` JWT) | Validate a promo code against an order subtotal |
 | `GET /api/v1/admin/coupons` | `ADMIN` (`Bearer` JWT) | List all coupons paginated (`createdAt DESC`) |
 | `GET /api/v1/admin/coupons/{couponId}` | `ADMIN` (`Bearer` JWT) | Fetch a coupon by ID |
@@ -746,6 +747,11 @@ All cart and wishlist endpoints require `Authorization: Bearer <accessToken>` (a
 | `PUT /api/v1/admin/coupons/{couponId}` | `ADMIN` (`Bearer` JWT) | Update a promo coupon |
 | `PATCH /api/v1/admin/coupons/{couponId}/status` | `ADMIN` (`Bearer` JWT) | Activate or deactivate a coupon (`?active=true\|false`) |
 | `DELETE /api/v1/admin/coupons/{couponId}` | `ADMIN` (`Bearer` JWT) | Delete a coupon |
+
+### `GET /api/v1/coupons/active`
+- **Auth/Role Required:** Public (`permitAll`)
+- **Success Response (`200 OK` — `List<CouponResponse>`):** Returns up to `2` randomly shuffled coupons where `isActive = true`, `validFrom <= now < validUntil`, and `usedCount < usageLimit` (or `usageLimit` is `null`). Returns `[]` when none are active.
+- **Error Codes:** `429 RATE_LIMIT_EXCEEDED`
 
 ### `POST /api/v1/coupons/validate`
 - **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
@@ -941,3 +947,29 @@ All endpoints below require `Authorization: Bearer <accessToken>` with `ROLE_ADM
 }
 ```
 - **Error Codes:** `400 INVALID_STRIPE_SIGNATURE`, `400 INVALID_WEBHOOK_PAYLOAD`, `429 RATE_LIMIT_EXCEEDED`
+
+---
+
+## Locations (`LocationController`)
+
+Public location lookup endpoints (`permitAll` in `SecurityConfig`) proxy the CountryStateCity API (using `COUNTRY_STATE_CITY_API_KEY` on the server) and OpenStreetMap Nominatim for Indian pincode resolution.
+
+| Endpoint | Auth / Role Required | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/locations/countries` | Public (`permitAll`) | List all countries (`name`, `iso2`, `phonecode`, `emoji`) |
+| `GET /api/v1/locations/countries/{countryIso}/states` | Public (`permitAll`) | List all states/provinces for a country |
+| `GET /api/v1/locations/countries/{countryIso}/states/{stateIso}/cities` | Public (`permitAll`) | List all cities for a state |
+| `GET /api/v1/locations/pincode/{pincode}` | Public (`permitAll`) | Resolve a 6-digit Indian pincode to `{ "city", "state" }` |
+
+### `GET /api/v1/locations/pincode/{pincode}`
+- **Auth/Role Required:** Public (`permitAll`)
+- **Path Params:** `pincode` (`6`-digit numeric string `^\d{6}$`)
+- **Success Response (`200 OK`):**
+```json
+{
+  "city": "Indore",
+  "state": "Madhya Pradesh"
+}
+```
+  *(Returns `{}` if the pincode is not found or the upstream Nominatim call fails.)*
+- **Error Codes:** `400` (non-6-digit pincode), `429 RATE_LIMIT_EXCEEDED`
