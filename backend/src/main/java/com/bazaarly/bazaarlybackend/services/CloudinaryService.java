@@ -54,7 +54,7 @@ public class CloudinaryService {
             String publicId = String.valueOf(uploadResult.get("public_id"));
 
             return new UploadResult(secureUrl, publicId);
-        } catch (IOException ex){
+        } catch (IOException | RuntimeException ex){
             log.error("Failed to upload image to Cloudinary folder {}: {}", folder, ex.getMessage(), ex);
             throw ApiException.badRequest("IMAGE_UPLOAD_FAILED", "Failed to upload image. Please try again.");
         }
@@ -90,7 +90,13 @@ public class CloudinaryService {
 
     private boolean isPlaceholderConfig(){
         String cloudName = appProperties.cloudinary().cloudName();
-        return !StringUtils.hasText(cloudName) || cloudName.startsWith("your_");
+        String apiKey = appProperties.cloudinary().apiKey();
+        return !StringUtils.hasText(cloudName)
+                || cloudName.startsWith("your_")
+                || cloudName.startsWith("placeholder")
+                || !StringUtils.hasText(apiKey)
+                || apiKey.startsWith("your_")
+                || apiKey.startsWith("placeholder");
     }
 
 }

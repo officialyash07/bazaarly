@@ -3,6 +3,7 @@ package com.bazaarly.bazaarlybackend.repositories;
 import com.bazaarly.bazaarlybackend.entities.Review;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -14,6 +15,7 @@ import java.util.UUID;
 @Repository
 public interface ReviewRepository extends JpaRepository<Review, UUID> {
 
+    @EntityGraph(attributePaths = {"user"})
     Page<Review> findByProductIdOrderByCreatedAtDesc(UUID productId, Pageable pageable);
 
     Optional<Review> findByUserIdAndProductId(UUID userId, UUID productId);

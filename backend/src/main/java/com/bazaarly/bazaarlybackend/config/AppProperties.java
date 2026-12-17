@@ -7,6 +7,7 @@ public record AppProperties(
         Jwt jwt,
         Cloudinary cloudinary,
         Admin admin,
+        Stripe stripe,
         String frontendUrl
 ) {
     public record Jwt(
@@ -26,5 +27,10 @@ public record AppProperties(
             String email,
             String password,
             String fullName
+    ) {}
+
+    public record Stripe(
+            String secretKey,
+            String webhookSecret
     ) {}
 }
