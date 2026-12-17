@@ -317,9 +317,9 @@ Product ratings and reviews (one per user per product).
 | `users` | `User` | `UserRepository` | Case-insensitive email lookup/existence & name/email search (`Pageable`) |
 | `refresh_tokens` | `RefreshToken` | `RefreshTokenRepository` | `@Modifying` bulk revocation (`revokeAllActiveByUserId`) & cleanup (`deleteExpiredOrRevokedBefore`) |
 | `user_addresses` | `UserAddress` | `UserAddressRepository` | `@Modifying(clearAutomatically = true, flushAutomatically = true)` `clearDefaultForUser` to uphold single-default invariant before updating default address |
-| `categories` | `Category` | `CategoryRepository` | Self-referential `LAZY` `parent`, slug/name lookup, active list sorted by name |
-| `products` | `Product` | `ProductRepository` | `JpaSpecificationExecutor<Product>`, `@Version` lock, `@EntityGraph` (`category`, `images`), `findLowStockProducts`, native `searchFullText` matching `idx_products_fulltext_search` GIN index; Java field `discountedPercentage` maps to `discount_percentage` |
-| `product_images` | `ProductImage` | `ProductImageRepository` | Ordered `displayOrder ASC` gallery relationship from `Product` (`CascadeType.ALL`, `orphanRemoval = true`) |
+| `categories` | `Category` | `CategoryRepository` | Self-referential `LAZY` `parent`, case-insensitive slug/name checks (`existsBySlugIgnoreCase`), `findBySlugAndIsActiveTrue`, active list sorted by name |
+| `products` | `Product` | `ProductRepository` | `JpaSpecificationExecutor<Product>` (`ProductSpecification`), `@Version` lock, `@EntityGraph` (`category`, `images`), `existsBySlugIgnoreCase`, `@EntityGraph` `findBySlugAndIsActiveTrueAndCategoryIsActiveTrue`, `findLowStockProducts`, native `searchFullText` matching `idx_products_fulltext_search` GIN index; Java field `discountedPercentage` maps to `discount_percentage` |
+| `product_images` | `ProductImage` | `ProductImageRepository` | Ordered `displayOrder ASC` gallery relationship from `Product` (`CascadeType.ALL`, `orphanRemoval = true`), `findByIdAndProductId` scoped lookup |
 | `coupons` | `Coupon` | `CouponRepository` | Case-insensitive `code` lookup & existence checks |
 | `wishlist_items` | `WishlistItem` | `WishlistItemRepository` | `@EntityGraph` (`product`, `product.category`), composite user/product existence & delete methods |
 | `cart_items` | `CartItem` | `CartItemRepository` | `@EntityGraph` (`product`, `product.category`), `deleteByUserId` |

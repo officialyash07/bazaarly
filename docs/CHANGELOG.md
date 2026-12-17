@@ -4,6 +4,32 @@ All notable changes to Bazaarly are documented in this file.
 
 ---
 
+## [2026-12-17] — Public Storefront & Admin Catalog APIs, Dynamic Filtering & Cloudinary Catalog Media
+
+### Summary of Changes
+- **Catalog Repository & Dynamic Specification Extensions (`repositories/`, `repositories/spec/`) (uncommitted):**
+  - Updated `CategoryRepository` (`existsBySlugIgnoreCase`, `findBySlugAndIsActiveTrue`), `ProductRepository` (`existsBySlugIgnoreCase`, `@EntityGraph` `findBySlugAndIsActiveTrueAndCategoryIsActiveTrue`), and `ProductImageRepository` (`findByIdAndProductId`).
+  - Added `config/PostgresFunctionContributor.java` (registered via `META-INF/services/org.hibernate.boot.model.FunctionContributor`) to expose PostgreSQL's `(to_tsvector('english', ...) @@ plainto_tsquery('english', ?))` operator as `fts_match` in JPA Criteria queries.
+  - Added `repositories/spec/ProductSpecification.java` providing `filterBy(...)` Criteria API filtering (`q` via `fts_match` against `idx_products_fulltext_search` GIN index plus exact uppercase `sku` lookup, `category`, `brand`, `minPrice`, `maxPrice`, `minRating`, `inStockOnly`, `activeOnly`—enforcing `category.isActive = true` only when `activeOnly` is `true`) with `INNER` join fetch on `category` for non-count queries.
+- **Catalog DTOs (`dto/catalog/`) (uncommitted):**
+  - Added records `CategoryRequest`, `CategoryResponse`, `ProductRequest`, `ProductSummaryResponse`, `ProductDetailResponse`, `ProductImageDto`, and generic `PageResponse<T>`.
+- **Catalog Service & Controllers (`services/`, `controllers/`) (uncommitted):**
+  - Added `services/CatalogService.java` implementing public storefront category/product queries, admin category and product CRUD, server-side `discountedPrice` computation, NFD ASCII slugification with collision suffixes, and Cloudinary media management (`bazaarly/categories`, `bazaarly/products`, max `8` gallery images per product).
+  - Added `controllers/CatalogController.java` (`/api/v1/categories`, `/categories/{slug}`, `/products`, `/products/{slug}`) and `controllers/AdminCatalogController.java` (`/api/v1/admin/categories/**`, `/api/v1/admin/products/**`, `@PreAuthorize("hasRole('ADMIN')")`).
+
+### Key Architectural Decisions
+- **Criteria API Filtering with Safe Pagination & Sorting:** `CatalogService` clamps `page >= 0` and `size` to `1..50`, maps sort keys (`newest`, `price_asc`, `price_desc`, `rating`, `discount`), and relies on `ProductSpecification` to avoid N+1 `category` queries during paginated list views.
+- **Server-Side Pricing, SKU & Stock Derivation:** `CatalogService` normalizes SKUs to uppercase, computes `discountedPrice` server-side (`price - round(price * discountedPercentage / 100, 2)` floored at `0.00`), and derives `stockStatus` (`OUT_OF_STOCK`, `LOW_STOCK`, `IN_STOCK`) in response DTOs.
+- **Cloudinary Asset Lifecycle & Gallery Invariant:** Category banners, product thumbnails, and product gallery images validate through `CloudinaryService` (`<= 5 MB`, JPEG/PNG/WebP), enforce a single `isPrimary` gallery image when adding a new primary image, and defer `CloudinaryService.deleteImage` via `TransactionSynchronizationManager.afterCommit` so failed DB transactions do not delete live assets.
+- **Length-Capped Collision Slugs:** Shared `CatalogService.generateUniqueSlug` truncates collision-suffixed slugs (`-2`, `-3`, ...) to `120` chars for categories and `280` chars for products to stay within DB column limits.
+
+### Technical Debt, Gaps & TODOs
+- **Orphaned Cloudinary Asset Risk on Rollback:** `CatalogService` (`uploadCategoryImage`, `updateProductThumbnail`, `addProductGalleryImage`) uploads new images before JPA save/commit; while old-asset cleanup runs `afterCommit`, a subsequent DB failure leaves the newly uploaded Cloudinary asset orphaned.
+- **Gallery Primary & Validation Edge Cases:** `deleteProductGalleryImage` does not promote another gallery image to `isPrimary = true` when the primary image is deleted; `addProductGalleryImage` does not validate `displayOrder >= 0`; `ProductRequest` caps `title` at `200` and `slug` at `220` chars (below DB column widths `255` and `280`).
+- **Missing Hierarchy, Caching & Tests:** `CategoryRequest`/`CategoryResponse` do not yet expose `parentId`, `CatalogService` does not yet apply `@Cacheable`/`@CacheEvict` Redis caching, and automated tests for catalog endpoints/services remain pending alongside Cart/Wishlist, Coupons, Orders, Stripe Payments, Reviews, Mailpit emails, and `web/`.
+
+---
+
 ## [2026-12-16] — User Profile & Address Management, Cloudinary Media Service & Startup Data Seeder
 
 ### Summary of Changes

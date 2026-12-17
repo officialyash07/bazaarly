@@ -27,6 +27,8 @@ public interface ProductRepository extends JpaRepository<Product, UUID>, JpaSpec
 
     boolean existsBySlug(String slug);
 
+    boolean existsBySlugIgnoreCase(String slug);
+
     @Query("select p from Product p where p.isActive = true and p.stockQuantity <= p.lowStockThreshold order by p.stockQuantity asc")
     List<Product> findLowStockProducts();
 
@@ -50,4 +52,7 @@ public interface ProductRepository extends JpaRepository<Product, UUID>, JpaSpec
             nativeQuery = true
     )
     Page<Product> searchFullText(@Param("query") String query, Pageable pageable);
+
+    @EntityGraph(attributePaths = {"category", "images"})
+    Optional<Product> findBySlugAndIsActiveTrueAndCategoryIsActiveTrue(String slug);
 }

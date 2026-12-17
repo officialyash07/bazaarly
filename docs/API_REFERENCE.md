@@ -4,7 +4,7 @@
 **OpenAPI Spec:** `/v3/api-docs`  
 **Swagger UI:** `/swagger-ui.html`
 
-> **Current Implementation Status:** Authentication (`AuthController` + Google OAuth2), User Profile & Address Book (`UserController`, `UserAddressController`), Spring Boot Actuator, and SpringDoc OpenAPI endpoints are active (`SecurityConfig.java`). Distributed Bucket4j rate limiting (`RateLimitFilter`) and RFC `ProblemDetail` error responses (`GlobalExceptionHandler`) apply across API routes. Domain controllers for Products, Cart, Orders, and Payments are pending implementation.
+> **Current Implementation Status:** Authentication (`AuthController` + Google OAuth2), User Profile & Address Book (`UserController`, `UserAddressController`), Public & Admin Catalog (`CatalogController`, `AdminCatalogController`), Spring Boot Actuator, and SpringDoc OpenAPI endpoints are active (`SecurityConfig.java`). Distributed Bucket4j rate limiting (`RateLimitFilter`) and RFC `ProblemDetail` error responses (`GlobalExceptionHandler`) apply across API routes. Domain controllers for Cart, Orders, Reviews, and Stripe Payments are pending implementation.
 
 ---
 
@@ -304,8 +304,235 @@ All user profile and shipping address endpoints require a valid `Authorization: 
 
 ---
 
-## Products
-*No endpoints implemented yet (`Category`/`Product`/`Review` controllers are pending). `SecurityConfig` already permits `GET /api/v1/categories/**` and `GET /api/v1/products/**` (`permitAll`). Underlying schema tables: `categories`, `products`, `product_images`, and `reviews`.*
+## Categories & Products
+
+### Public Storefront (`CatalogController`)
+Public catalog endpoints require no authentication (`permitAll` in `SecurityConfig`).
+
+| Endpoint | Auth / Role Required | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/categories` | Public (`permitAll`) | List active categories sorted by name |
+| `GET /api/v1/categories/{slug}` | Public (`permitAll`) | Get active category details by slug |
+| `GET /api/v1/products` | Public (`permitAll`) | Search, filter, sort, and paginate active products |
+| `GET /api/v1/products/{slug}` | Public (`permitAll`) | Get active product details and gallery images by slug |
+
+#### `GET /api/v1/categories`
+- **Auth/Role Required:** Public (`permitAll`)
+- **Request Params/Headers/Body:** None
+- **Success Response (`200 OK` — `List<CategoryResponse>`):**
+```json
+[
+  {
+    "id": "2c9f1a10-4b1e-4d11-8a11-111111111111",
+    "name": "Electronics",
+    "slug": "electronics",
+    "description": "Smartphones, headphones, and gadgets",
+    "imageUrl": "https://res.cloudinary.com/demo/image/upload/v1/bazaarly/categories/electronics.jpg",
+    "isActive": true,
+    "createdAt": "2026-12-16T12:00:00Z"
+  }
+]
+```
+- **Error Codes:** `429 RATE_LIMIT_EXCEEDED`
+
+#### `GET /api/v1/categories/{slug}`
+- **Auth/Role Required:** Public (`permitAll`)
+- **Path Params:** `slug` (`String`, trimmed and lowercased)
+- **Success Response (`200 OK`):** Single `CategoryResponse` JSON object.
+- **Error Codes:** `404 CATEGORY_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `GET /api/v1/products`
+- **Auth/Role Required:** Public (`permitAll`)
+- **Query Params:**
+  - `q` (`String`, optional): PostgreSQL English full-text search across `title`, `brand`, and `description` (`plainto_tsquery`, backed by `idx_products_fulltext_search` GIN index) OR exact uppercase `sku` match
+  - `category` (`String`, optional): category `slug` (case-insensitive)
+  - `brand` (`String`, optional): exact brand name (case-insensitive)
+  - `minPrice` / `maxPrice` (`BigDecimal`, optional): inclusive bounds on `discountedPrice`
+  - `minRating` (`BigDecimal`, optional): minimum `averageRating`
+  - `inStockOnly` (`Boolean`, optional): when `true`, filters `stockQuantity > 0`
+  - `sort` (`String`, default `newest`): `newest` (`createdAt DESC`), `price_asc` (`discountedPrice ASC`), `price_desc` (`discountedPrice DESC`), `rating` (`averageRating, reviewCount DESC`), `discount` (`discountedPercentage DESC`)
+  - `page` (`int`, default `0`, clamped `>= 0`), `size` (`int`, default `12`, clamped `1..50`)
+- **Success Response (`200 OK` — `PageResponse<ProductSummaryResponse>`):**
+```json
+{
+  "content": [
+    {
+      "id": "7b1e2c30-8d4a-4e22-9b33-222222222222",
+      "sku": "ELEC-WH1000XM5",
+      "title": "Sony WH-1000XM5 Wireless Headphones",
+      "slug": "sony-wh-1000xm5-wireless-headphones",
+      "brand": "Sony",
+      "price": 29990.00,
+      "discountedPercentage": 10.00,
+      "discountedPrice": 26991.00,
+      "stockQuantity": 25,
+      "stockStatus": "IN_STOCK",
+      "thumbnailUrl": "https://res.cloudinary.com/demo/image/upload/v1/bazaarly/products/sony.jpg",
+      "averageRating": 4.50,
+      "reviewCount": 12,
+      "isActive": true,
+      "category": {
+        "id": "2c9f1a10-4b1e-4d11-8a11-111111111111",
+        "name": "Electronics",
+        "slug": "electronics"
+      }
+    }
+  ],
+  "page": 0,
+  "size": 12,
+  "totalElements": 1,
+  "totalPages": 1,
+  "first": true,
+  "last": true
+}
+```
+  - `stockStatus` values: `"OUT_OF_STOCK"` (`<= 0`), `"LOW_STOCK"` (`<= lowStockThreshold`), `"IN_STOCK"`.
+- **Error Codes:** `429 RATE_LIMIT_EXCEEDED`
+
+#### `GET /api/v1/products/{slug}`
+- **Auth/Role Required:** Public (`permitAll`)
+- **Path Params:** `slug` (`String`, trimmed and lowercased)
+- **Success Response (`200 OK` — `ProductDetailResponse`):**
+```json
+{
+  "id": "7b1e2c30-8d4a-4e22-9b33-222222222222",
+  "sku": "ELEC-WH1000XM5",
+  "title": "Sony WH-1000XM5 Wireless Headphones",
+  "slug": "sony-wh-1000xm5-wireless-headphones",
+  "brand": "Sony",
+  "description": "Industry-leading noise cancelling wireless headphones.",
+  "price": 29990.00,
+  "discountedPercentage": 10.00,
+  "discountedPrice": 26991.00,
+  "stockQuantity": 25,
+  "lowStockThreshold": 5,
+  "stockStatus": "IN_STOCK",
+  "thumbnailUrl": "https://res.cloudinary.com/demo/image/upload/v1/bazaarly/products/sony.jpg",
+  "images": [
+    {
+      "id": "9a8b7c60-1111-4222-8333-444444444444",
+      "imageUrl": "https://res.cloudinary.com/demo/image/upload/v1/bazaarly/products/sony-side.jpg",
+      "displayOrder": 0,
+      "isPrimary": true
+    }
+  ],
+  "averageRating": 4.50,
+  "reviewCount": 12,
+  "isActive": true,
+  "category": {
+    "id": "2c9f1a10-4b1e-4d11-8a11-111111111111",
+    "name": "Electronics",
+    "slug": "electronics"
+  },
+  "createdAt": "2026-12-16T12:00:00Z",
+  "updatedAt": "2026-12-16T12:00:00Z"
+}
+```
+- **Error Codes:** `404 PRODUCT_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+### Admin Catalog (`AdminCatalogController`)
+All admin catalog endpoints require `Authorization: Bearer <accessToken>` with `ROLE_ADMIN` (`SecurityConfig` + `@PreAuthorize("hasRole('ADMIN')")`).
+
+| Endpoint | Auth / Role Required | Purpose |
+| --- | --- | --- |
+| `GET /api/v1/admin/categories` | `ADMIN` (`Bearer` JWT) | List all categories (active & inactive) sorted by name |
+| `POST /api/v1/admin/categories` | `ADMIN` (`Bearer` JWT) | Create a category with auto-generated unique slug |
+| `PUT /api/v1/admin/categories/{categoryId}` | `ADMIN` (`Bearer` JWT) | Update category metadata, slug, or active status |
+| `POST /api/v1/admin/categories/{categoryId}/image` | `ADMIN` (`Bearer` JWT) | Upload or replace category banner image via Cloudinary |
+| `GET /api/v1/admin/products` | `ADMIN` (`Bearer` JWT) | Search & paginate all products (with `activeOnly` filter) |
+| `POST /api/v1/admin/products` | `ADMIN` (`Bearer` JWT) | Create a product with normalized SKU and server-computed discount price |
+| `PUT /api/v1/admin/products/{productId}` | `ADMIN` (`Bearer` JWT) | Update product details, pricing, stock, category, or active flag |
+| `PATCH /api/v1/admin/products/{productId}/status` | `ADMIN` (`Bearer` JWT) | Activate or soft-deactivate a product |
+| `POST /api/v1/admin/products/{productId}/thumbnail` | `ADMIN` (`Bearer` JWT) | Upload or replace primary product thumbnail via Cloudinary |
+| `POST /api/v1/admin/products/{productId}/images` | `ADMIN` (`Bearer` JWT) | Add a gallery image (max 8 per product) via Cloudinary |
+| `DELETE /api/v1/admin/products/{productId}/images/{imageId}` | `ADMIN` (`Bearer` JWT) | Delete a product gallery image from PostgreSQL and Cloudinary |
+
+#### `GET /api/v1/admin/categories`
+- **Auth/Role Required:** `ADMIN` (`Authorization: Bearer <accessToken>`)
+- **Success Response (`200 OK`):** `List<CategoryResponse>` containing both active and inactive categories sorted by `name ASC`.
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `403 ACCESS_DENIED`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `POST /api/v1/admin/categories` & `PUT /api/v1/admin/categories/{categoryId}`
+- **Auth/Role Required:** `ADMIN` (`Authorization: Bearer <accessToken>`)
+- **Path Params (`PUT` only):** `categoryId` (`UUID`)
+- **Request Body (`CategoryRequest`):**
+```json
+{
+  "name": "Home Appliances",
+  "slug": "home-appliances",
+  "description": "Kitchen and living room appliances",
+  "isActive": true
+}
+```
+  - `name`: required (`2–100` chars); `slug`: optional (`<= 120` chars, auto-generated from `name` on `POST` if omitted, kept as-is on `PUT` if omitted); `description`: optional (`<= 1000` chars, cleared to `null` on `PUT` if blank/omitted); `isActive`: optional (defaults to `true` on `POST`, kept as-is on `PUT` if omitted).
+- **Success Response:** `201 Created` (`POST`) / `200 OK` (`PUT`) returning `CategoryResponse`.
+- **Error Codes:** `400 VALIDATION_FAILED`, `401 AUTHENTICATION_REQUIRED`, `403 ACCESS_DENIED`, `404 CATEGORY_NOT_FOUND` (`PUT`), `409 CATEGORY_EXISTS`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `POST /api/v1/admin/categories/{categoryId}/image`
+- **Auth/Role Required:** `ADMIN` (`Authorization: Bearer <accessToken>`)
+- **Path Params:** `categoryId` (`UUID`)
+- **Request Headers & Body:** `Content-Type: multipart/form-data` with field `file` (`image/jpeg`, `image/png`, `image/webp`, max `5 MB`). Uploads to `bazaarly/categories` and deletes the previous Cloudinary asset if present.
+- **Success Response (`200 OK`):** Updated `CategoryResponse`.
+- **Error Codes:** `400 EMPTY_FILE`, `400 FILE_TOO_LARGE`, `400 UNSUPPORTED_FILE_TYPE`, `400 IMAGE_UPLOAD_FAILED`, `401 AUTHENTICATION_REQUIRED`, `403 ACCESS_DENIED`, `404 CATEGORY_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `GET /api/v1/admin/products`
+- **Auth/Role Required:** `ADMIN` (`Authorization: Bearer <accessToken>`)
+- **Query Params:** `q`, `category` (slug), `activeOnly` (`Boolean`, optional; `null` returns both active and inactive), `sort` (default `newest`), `page` (default `0`), `size` (default `12`, clamped `1..50`).
+- **Success Response (`200 OK`):** `PageResponse<ProductSummaryResponse>`.
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `403 ACCESS_DENIED`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `POST /api/v1/admin/products` & `PUT /api/v1/admin/products/{productId}`
+- **Auth/Role Required:** `ADMIN` (`Authorization: Bearer <accessToken>`)
+- **Path Params (`PUT` only):** `productId` (`UUID`)
+- **Request Body (`ProductRequest`):**
+```json
+{
+  "categoryId": "2c9f1a10-4b1e-4d11-8a11-111111111111",
+  "sku": "ELEC-WH1000XM5",
+  "title": "Sony WH-1000XM5 Wireless Headphones",
+  "slug": "sony-wh-1000xm5",
+  "brand": "Sony",
+  "description": "Industry-leading noise cancelling wireless headphones.",
+  "price": 29990.00,
+  "discountedPercentage": 10.00,
+  "stockQuantity": 25,
+  "lowStockThreshold": 5,
+  "isActive": true
+}
+```
+  - Required: `categoryId` (`UUID`), `sku` (`2–64` chars, normalized uppercase), `title` (`3–200` chars), `description`, `price` (`>= 0.01`), `stockQuantity` (`>= 0`).
+  - Optional: `slug` (`<= 220` chars; kept as-is on `PUT` if blank/omitted), `brand` (`<= 100` chars; cleared to `null` on `PUT` if blank/omitted), `discountedPercentage` (`0.00–95.00`, defaults to `0`), `lowStockThreshold` (`>= 1`, defaults to `5` on `POST`, kept as-is on `PUT` if omitted), `isActive` (defaults to `true` on `POST`, kept as-is on `PUT` if omitted). `discountedPrice` is computed server-side.
+- **Success Response:** `201 Created` (`POST`) / `200 OK` (`PUT`) returning `ProductDetailResponse`.
+- **Error Codes:** `400 VALIDATION_FAILED`, `401 AUTHENTICATION_REQUIRED`, `403 ACCESS_DENIED`, `404 PRODUCT_NOT_FOUND` (`PUT`), `404 CATEGORY_NOT_FOUND`, `409 SKU_ALREADY_EXISTS`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `PATCH /api/v1/admin/products/{productId}/status`
+- **Auth/Role Required:** `ADMIN` (`Authorization: Bearer <accessToken>`)
+- **Path Params:** `productId` (`UUID`)
+- **Query Params:** `active` (`boolean`, required)
+- **Success Response (`200 OK`):** Updated `ProductDetailResponse`.
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `403 ACCESS_DENIED`, `404 PRODUCT_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `POST /api/v1/admin/products/{productId}/thumbnail`
+- **Auth/Role Required:** `ADMIN` (`Authorization: Bearer <accessToken>`)
+- **Path Params:** `productId` (`UUID`)
+- **Request Headers & Body:** `Content-Type: multipart/form-data` with field `file` (`image/jpeg`, `image/png`, `image/webp`, max `5 MB`). Uploads to `bazaarly/products` and deletes the previous thumbnail asset if present.
+- **Success Response (`200 OK`):** Updated `ProductDetailResponse`.
+- **Error Codes:** `400 EMPTY_FILE`, `400 FILE_TOO_LARGE`, `400 UNSUPPORTED_FILE_TYPE`, `400 IMAGE_UPLOAD_FAILED`, `401 AUTHENTICATION_REQUIRED`, `403 ACCESS_DENIED`, `404 PRODUCT_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `POST /api/v1/admin/products/{productId}/images`
+- **Auth/Role Required:** `ADMIN` (`Authorization: Bearer <accessToken>`)
+- **Path Params:** `productId` (`UUID`)
+- **Request Headers & Params:** `Content-Type: multipart/form-data` with field `file`, plus optional `displayOrder` (`Integer`, defaults to current image count) and `isPrimary` (`Boolean`, defaults to `true` for the first image; setting `true` clears `isPrimary` on existing gallery images). Enforces a maximum of `8` gallery images per product.
+- **Success Response (`201 Created`):** `ProductImageDto` JSON (`id`, `imageUrl`, `displayOrder`, `isPrimary`).
+- **Error Codes:** `400 MAX_IMAGES_REACHED`, `400 EMPTY_FILE`, `400 FILE_TOO_LARGE`, `400 UNSUPPORTED_FILE_TYPE`, `400 IMAGE_UPLOAD_FAILED`, `401 AUTHENTICATION_REQUIRED`, `403 ACCESS_DENIED`, `404 PRODUCT_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+#### `DELETE /api/v1/admin/products/{productId}/images/{imageId}`
+- **Auth/Role Required:** `ADMIN` (`Authorization: Bearer <accessToken>`)
+- **Path Params:** `productId` (`UUID`), `imageId` (`UUID`)
+- **Success Response (`204 No Content`):** Deletes the `product_images` row and removes the Cloudinary asset.
+- **Error Codes:** `401 AUTHENTICATION_REQUIRED`, `403 ACCESS_DENIED`, `404 IMAGE_NOT_FOUND`, `429 RATE_LIMIT_EXCEEDED`
+
+*Note: Product reviews endpoints remain pending (underlying schema table: `reviews`).*
 
 ---
 

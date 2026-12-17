@@ -58,14 +58,18 @@ bazaarly/
         │   │   │   ├── DataSeeder.java         # CommandLineRunner seeding admin/demo users, catalog & coupons
         │   │   │   ├── JpaAuditingConfig.java  # @EnableJpaAuditing for UTC Instant timestamps
         │   │   │   ├── PasswordEncoderConfig.java # BCryptPasswordEncoder(12) & AuthenticationManager
+        │   │   │   ├── PostgresFunctionContributor.java # Registers PostgreSQL fts_match @@ GIN full-text predicate
         │   │   │   ├── RateLimitConfig.java    # Lettuce RedisClient & Bucket4j ProxyManager<String>
         │   │   │   └── SecurityConfig.java     # Stateless filter chain, CORS, OAuth2, RBAC & ProblemDetail handlers
         │   │   ├── controllers/
+        │   │   │   ├── AdminCatalogController.java # /api/v1/admin/* (category, product & gallery CRUD + uploads)
         │   │   │   ├── AuthController.java     # /api/v1/auth/* (register, login, refresh, logout, me)
+        │   │   │   ├── CatalogController.java  # /api/v1/categories/* & /api/v1/products/* (public catalog)
         │   │   │   ├── UserAddressController.java # /api/v1/users/me/addresses/* (shipping address CRUD & default)
         │   │   │   └── UserController.java     # /api/v1/users/me/* (profile, avatar upload, password change)
         │   │   ├── dto/
         │   │   │   ├── auth/                   # AuthResponse, AuthUserDto, LoginRequest, RefreshTokenRequest, RegisterRequest
+        │   │   │   ├── catalog/                # CategoryRequest/Response, ProductRequest/Summary/DetailResponse, ProductImageDto, PageResponse
         │   │   │   └── user/                   # UserProfileResponse, UpdateProfileRequest, ChangePasswordRequest, AddressRequest/Response
         │   │   ├── entities/                   # JPA mapped superclasses & 12 domain entities
         │   │   │   └── enums/                  # 8 domain enums (UserRole, OrderStatus, etc.)
@@ -73,7 +77,9 @@ bazaarly/
         │   │   │   ├── ApiException.java       # Typed HTTP status + errorCode runtime exception
         │   │   │   └── GlobalExceptionHandler.java # @RestControllerAdvice returning RFC ProblemDetail
         │   │   ├── mappers/                    # [Scaffolded] Entity <-> DTO mappers
-        │   │   ├── repositories/               # 12 Spring Data JPA repositories (+ Specification & FTS)
+        │   │   ├── repositories/               # 12 Spring Data JPA repositories (+ FTS)
+        │   │   │   └── spec/
+        │   │   │       └── ProductSpecification.java # Dynamic Criteria API catalog filter & category join fetch
         │   │   ├── security/
         │   │   │   ├── CookieUtil.java         # HttpOnly Strict refresh cookie (bazaarly_refresh_token)
         │   │   │   ├── CustomOAuth2UserService.java # Google OAuth2 user lookup/auto-link/creation
@@ -86,10 +92,13 @@ bazaarly/
         │   │   ├── seed/                       # [Scaffolded] Startup data seeders
         │   │   └── services/
         │   │       ├── AuthService.java        # Register, login, refresh rotation + reuse detection, logout
+        │   │       ├── CatalogService.java     # Storefront catalog queries, admin CRUD, pricing, slugs & Cloudinary media
         │   │       ├── CloudinaryService.java  # Image validation, upload & cleanup (with local placeholder fallback)
         │   │       ├── SessionTokenService.java # Access/refresh token issuance, DB persistence & cookie/mobile output
         │   │       └── UserService.java        # Profile updates, avatar replacement, password change & address book
         │   └── resources/
+        │       ├── META-INF/services/
+        │       │   └── org.hibernate.boot.model.FunctionContributor # SPI registration for PostgresFunctionContributor
         │       ├── application.yaml            # Main Spring configuration
         │       └── db/migration/
         │           └── V1__init_schema.sql     # Initial PostgreSQL schema (12 tables)
@@ -132,6 +141,12 @@ bazaarly/
   - **Catalog & Coupons:** When `categories` is empty, seeds 5 active categories, 12 active products, and (when `coupons` is empty) 2 active coupons (`WELCOME10`, `BAZAAR500`).
 - **Pending Wiring:** `AppProperties.Admin` (`ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_FULL_NAME`) is bound in `application.yaml`, but `DataSeeder` currently uses hardcoded credentials rather than reading `AppProperties.Admin`, and the `seed/` package remains empty.
 
+### Catalog Search, Pricing & Media Design (`CatalogService`, `ProductSpecification`)
+- **Public vs. Admin Access Control:** `CatalogController` serves read-only storefront endpoints under `/api/v1/categories/**` and `/api/v1/products/**` (`permitAll` in `SecurityConfig`). `AdminCatalogController` is protected by both URL-level `hasRole("ADMIN")` on `/api/v1/admin/**` and class-level `@PreAuthorize("hasRole('ADMIN')")`.
+- **Dynamic Filtering & Pagination (`ProductSpecification`, `PostgresFunctionContributor`):** `CatalogService` composes JPA `Specification<Product>` predicates (`query` using PostgreSQL `fts_match` `to_tsvector`/`plainto_tsquery` `@@` against the `idx_products_fulltext_search` GIN index plus exact uppercase `sku` lookup against `uq_products_sku`; `categorySlug`; `brand`; `minPrice`/`maxPrice` on `discountedPrice`; `minRating`; `inStockOnly`; `activeOnly`) with `root.fetch("category", JoinType.INNER)` on non-count queries, clamping `page >= 0` and `size` to `1..50` and mapping sort keys (`newest`, `price_asc`, `price_desc`, `rating`, `discount`).
+- **Slugification, SKU Normalization & Derived Fields:** `CatalogService` normalizes SKUs to uppercase, generates NFD-normalized ASCII slugs with numeric collision suffixes (`-2`, `-3`, ...), computes `discountedPrice` server-side (`price - round(price * discountPct / 100, 2)` floored at `0.00`), and derives `stockStatus` (`OUT_OF_STOCK`, `LOW_STOCK`, `IN_STOCK`).
+- **Cloudinary Catalog Media:** Category banners upload to `bazaarly/categories`, while product thumbnails and up to `8` gallery images per product (`MAX_GALLERY_IMAGES_PER_PRODUCT = 8`) upload to `bazaarly/products`, deleting replaced or removed Cloudinary assets via `CloudinaryService.deleteImage` inside a `TransactionSynchronization.afterCommit` callback.
+
 ---
 
 ## 4. Rate Limiting, Error Handling & Third-Party Integrations
@@ -158,7 +173,7 @@ bazaarly/
 | Integration | Purpose | Current State | Configuration Location |
 | --- | --- | --- | --- |
 | **Google OAuth2** | Social sign-in (`email`, `profile`) | Implemented via `CustomOAuth2UserService` & `OAuth2SuccessHandler` | `application.yaml`, `SecurityConfig.java` |
-| **Cloudinary** | Product, category, and user avatar image storage (`cloudinary-http5 2.6.0`) | Implemented via `CloudinaryConfig` & `CloudinaryService` (`bazaarly/<folder>`, JPEG/PNG/WebP `<= 5 MB`, delete helper, and `placehold.co` fallback when `cloudName` is blank or starts with `your_`). Active on user avatar uploads. | `CloudinaryConfig.java`, `CloudinaryService.java`, `AppProperties.java` (`CLOUDINARY_*`) |
+| **Cloudinary** | Product, category, and user avatar image storage (`cloudinary-http5 2.6.0`) | Implemented via `CloudinaryConfig` & `CloudinaryService` (`bazaarly/<folder>`, JPEG/PNG/WebP `<= 5 MB`, delete helper, and `placehold.co` fallback when `cloudName` is blank or starts with `your_`). Active on user avatars (`avatars`), category banners (`categories`), and product thumbnails/gallery images (`products`). | `CloudinaryConfig.java`, `CloudinaryService.java`, `AppProperties.java` (`CLOUDINARY_*`) |
 | **Stripe** | Card/online payment gateway (`STRIPE` payment method in `orders` table) | Placeholders (`STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`) exist in `.env.example`, `/api/v1/webhooks/stripe` is permitted in `SecurityConfig`, and `orders.payment_intent_id` exists in SQL; **no Stripe Maven dependency, YAML binding, or webhook code exists yet**. | `.env.example`, `SecurityConfig.java` |
 | **Redis + Bucket4j** | Distributed rate limiting & response caching (`bucket4j_jdk17-lettuce`) | Rate limiting active via `RateLimitConfig` & `RateLimitFilter`; `@Cacheable` domain caching still pending. | `docker-compose.yml`, `RateLimitConfig.java`, `RateLimitFilter.java` |
 | **Mailpit (SMTP)** | Local email testing for async transactional notifications | Container (`1025`/`8025`) & `spring.mail` configured; mail templates/services pending. | `docker-compose.yml`, `application.yaml` |
