@@ -57,6 +57,7 @@ export default function CheckoutPage() {
   const [couponError, setCouponError] = useState<string | null>(null);
   const [showAddAddress, setShowAddAddress] = useState(false);
   const [placedOrder, setPlacedOrder] = useState<OrderResponse | null>(null);
+  const [idempotencyKey] = useState<string>(() => crypto.randomUUID());
 
   const { data: addresses = [], isLoading: addrLoading } = useQuery({
     queryKey: ['addresses'],
@@ -148,7 +149,8 @@ export default function CheckoutPage() {
   });
 
   const placeOrderMutation = useMutation({
-    mutationFn: accountApi.placeOrder,
+    mutationFn: (payload: Parameters<typeof accountApi.placeOrder>[0]) =>
+      accountApi.placeOrder(payload, idempotencyKey),
     onSuccess: (order) => {
       setPlacedOrder(order);
       qc.invalidateQueries({ queryKey: ['cart'] });

@@ -4,6 +4,29 @@ All notable changes to Bazaarly are documented in this file.
 
 ---
 
+## [2026-12-19] — Duplicate-Request Protection, Order Idempotency & Location Caching
+
+### Summary of Changes
+- **Frontend Request & Mutation Hardening (`web/src/`):**
+  - Updated `features/cart/useCart.ts` to apply immediate optimistic cart updates paired with a `350ms` per-product debounced `PUT /api/v1/cart/items/{productId}` sync, plus `pendingProductIds` in-flight locks for `addItem` and `removeItem`.
+  - Updated `features/wishlist/useWishlist.ts` to track per-product `pendingIds` (`isWishlistPending`) for `toggle` and `moveToCart`, preventing duplicate concurrent requests on rapid heart/move clicks.
+  - Wired per-item and mutation `isPending` disabled states across `ProductCard.tsx`, `ProductDetailPage.tsx`, `CartPage.tsx`, `CartDrawer.tsx`, `AccountPage.tsx`, and `AdminPage.tsx`.
+  - Updated `features/account/accountApi.ts` and `CheckoutPage.tsx` to generate a per-checkout `crypto.randomUUID()` `Idempotency-Key` header on `POST /api/v1/orders`.
+- **Backend Order Idempotency & Location Caching (`backend/`):**
+  - Allowed `Idempotency-Key` in `SecurityConfig.corsConfigurationSource()`.
+  - Updated `OrderController.placeOrder` to cache created `orderNumber`s in Redis (`StringRedisTemplate`, `idempotency:order:<userId>:<key>`, `15m` TTL) and return the original `OrderResponse` on duplicate `Idempotency-Key` submissions.
+  - Added `ConcurrentHashMap` in-memory caching (`listCache`, `pincodeCache`) in `LocationController.java` for `/countries`, `/states`, `/cities`, and `/pincode/{pincode}`.
+
+### Key Architectural Decisions
+- **Debounced Cart Steppers vs. Locked Non-Idempotent Actions:** Quantity `+`/`-` uses optimistic UI + per-item debouncing so rapid increments coalesce into one `PUT`, while `addItem`, `removeItem`, wishlist toggles, and admin/account row actions use in-flight locks.
+- **Server-Side Order Idempotency:** Paired frontend `useThrottledCallback` + `isPending` button locks with a Redis-backed `Idempotency-Key` check in `OrderController` to protect against network retries and duplicate submissions.
+
+### Technical Debt, Gaps & TODOs
+- **Pincode Input Debounce & `Idempotency-Key` Edge Cases:** `AccountPage.tsx` and `CheckoutPage.tsx` still trigger `locationApi.lookupPincode` immediately when the 6th digit is typed without debouncing; `CheckoutPage.tsx` keeps a single `idempotencyKey` per mount (so if a user cancels or modifies cart items and places a second order without unmounting, a fresh key should be generated after a successful order).
+- **In-Memory `LocationController` Cache:** `LocationController` uses an unbounded `ConcurrentHashMap` in-process rather than Redis `@Cacheable` with TTL.
+
+---
+
 ## [2026-12-17] — React + TypeScript Frontend (`web/`), Location/Pincode Proxy & Public Active Coupons
 
 ### Summary of Changes

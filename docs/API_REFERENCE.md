@@ -813,6 +813,7 @@ All customer order endpoints require `Authorization: Bearer <accessToken>`.
 
 #### `POST /api/v1/orders`
 - **Auth/Role Required:** Authenticated (`Authorization: Bearer <accessToken>`)
+- **Request Headers:** Optional `Idempotency-Key: <string>` (cached in Redis under `idempotency:order:<userId>:<key>` for `15` minutes; duplicate requests with the same key return the original `OrderResponse` without creating a second order).
 - **Request Body (`PlaceOrderRequest`):**
 ```json
 {

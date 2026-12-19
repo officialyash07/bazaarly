@@ -429,16 +429,18 @@ export default function AccountPage() {
                       {!addr.isDefault && (
                         <button
                           type="button"
+                          disabled={setDefaultAddrMutation.isPending}
                           onClick={() => setDefaultAddrMutation.mutate(addr.id)}
-                          className="font-semibold text-[var(--accent-primary)] hover:underline"
+                          className="font-semibold text-[var(--accent-primary)] hover:underline disabled:opacity-40"
                         >
                           Set as Default
                         </button>
                       )}
                       <button
                         type="button"
+                        disabled={deleteAddrMutation.isPending}
                         onClick={() => deleteAddrMutation.mutate(addr.id)}
-                        className="ml-auto text-[var(--text-muted)] hover:text-[var(--status-error)]"
+                        className="ml-auto text-[var(--text-muted)] hover:text-[var(--status-error)] disabled:opacity-40"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

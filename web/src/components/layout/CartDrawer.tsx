@@ -11,7 +11,7 @@ export function CartDrawer() {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const open = useAppSelector((s) => s.ui.cartDrawerOpen);
-  const { cart, updateQuantity, removeItem } = useCart();
+  const { cart, updateQuantity, removeItem, isProductPending } = useCart();
 
   useEffect(() => {
     if (!open) return;
@@ -125,9 +125,10 @@ export function CartDrawer() {
                       </Link>
                       <button
                         type="button"
+                        disabled={isProductPending(item.productId)}
                         onClick={() => removeItem(item.productId)}
                         aria-label={`Remove ${item.title}`}
-                        className="text-[var(--text-muted)] hover:text-[var(--status-error)]"
+                        className="text-[var(--text-muted)] hover:text-[var(--status-error)] disabled:opacity-40"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

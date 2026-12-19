@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
 import { useAppDispatch, useAppSelector } from '@/app/hooks';
 import { cartApi } from '@/features/cart/cartApi';
 import {
@@ -16,6 +17,30 @@ export function useCart() {
   const qc = useQueryClient();
   const isAuthenticated = useAppSelector((s) => s.auth.isAuthenticated);
   const guestItems = useAppSelector((s) => s.guestCart.items);
+
+  // Track per-product in-flight mutations (add/remove) & debounced quantity timers
+  const [pendingProductIds, setPendingProductIds] = useState<string[]>([]);
+  const qtyTimersRef = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    const timers = qtyTimersRef.current;
+    return () => {
+      Object.values(timers).forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  const markPending = (productId: string) => {
+    setPendingProductIds((prev) =>
+      prev.includes(productId) ? prev : [...prev, productId],
+    );
+  };
+
+  const unmarkPending = (productId: string) => {
+    setPendingProductIds((prev) => prev.filter((id) => id !== productId));
+  };
+
+  const isProductPending = (productId: string) =>
+    pendingProductIds.includes(productId);
 
   const cartQuery = useQuery({
     queryKey: ['cart'],
@@ -39,13 +64,26 @@ export function useCart() {
       inStock: g.availableStock > 0,
     })),
     totalItems: guestItems.reduce((sum, i) => sum + i.quantity, 0),
-    subtotal: guestItems.reduce((sum, i) => sum + i.discountedPrice * i.quantity, 0),
-    hasStockIssues: guestItems.some((i) => i.quantity > i.availableStock || i.availableStock <= 0),
+    subtotal: guestItems.reduce(
+      (sum, i) => sum + i.discountedPrice * i.quantity,
+      0,
+    ),
+    hasStockIssues: guestItems.some(
+      (i) => i.quantity > i.availableStock || i.availableStock <= 0,
+    ),
   };
 
   const addMutation = useMutation({
-    mutationFn: ({ productId, quantity }: { productId: string; quantity: number }) =>
-      cartApi.addItem(productId, quantity),
+    mutationFn: ({
+      productId,
+      quantity,
+    }: {
+      productId: string;
+      quantity: number;
+    }) => cartApi.addItem(productId, quantity),
+    onMutate: ({ productId }) => {
+      markPending(productId);
+    },
     onSuccess: (updated) => {
       qc.setQueryData(['cart'], updated);
       dispatch(setCartDrawerOpen(true));
@@ -60,37 +98,24 @@ export function useCart() {
         }),
       );
     },
+    onSettled: (_data, _err, vars) => {
+      unmarkPending(vars.productId);
+    },
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ productId, quantity }: { productId: string; quantity: number }) =>
-      cartApi.updateItem(productId, quantity),
-    onMutate: async ({ productId, quantity }) => {
-      await qc.cancelQueries({ queryKey: ['cart'] });
-      const previous = qc.getQueryData<CartResponse>(['cart']);
-      if (previous) {
-        const nextItems = previous.items.map((item) =>
-          item.productId === productId
-            ? {
-                ...item,
-                quantity,
-                lineTotal: item.discountedPrice * quantity,
-              }
-            : item,
-        );
-        qc.setQueryData<CartResponse>(['cart'], {
-          ...previous,
-          items: nextItems,
-          totalItems: nextItems.reduce((s, i) => s + i.quantity, 0),
-          subtotal: nextItems.reduce((s, i) => s + i.lineTotal, 0),
-        });
-      }
-      return { previous };
+    mutationFn: ({
+      productId,
+      quantity,
+    }: {
+      productId: string;
+      quantity: number;
+    }) => cartApi.updateItem(productId, quantity),
+    onSuccess: (updated) => {
+      qc.setQueryData(['cart'], updated);
     },
-    onError: (err, _vars, ctx) => {
-      if (ctx?.previous) {
-        qc.setQueryData(['cart'], ctx.previous);
-      }
+    onError: (err) => {
+      qc.invalidateQueries({ queryKey: ['cart'] });
       dispatch(
         pushToast({
           title: 'Quantity update failed',
@@ -99,13 +124,17 @@ export function useCart() {
         }),
       );
     },
-    onSuccess: (updated) => {
-      qc.setQueryData(['cart'], updated);
-    },
   });
 
   const removeMutation = useMutation({
     mutationFn: (productId: string) => cartApi.removeItem(productId),
+    onMutate: (productId) => {
+      if (qtyTimersRef.current[productId]) {
+        window.clearTimeout(qtyTimersRef.current[productId]);
+        delete qtyTimersRef.current[productId];
+      }
+      markPending(productId);
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['cart'] });
     },
@@ -118,11 +147,18 @@ export function useCart() {
         }),
       );
     },
+    onSettled: (_data, _err, productId) => {
+      unmarkPending(productId);
+    },
   });
 
   const clearMutation = useMutation({
     mutationFn: cartApi.clearCart,
     onSuccess: () => {
+      Object.values(qtyTimersRef.current).forEach((id) =>
+        window.clearTimeout(id),
+      );
+      qtyTimersRef.current = {};
       qc.setQueryData<CartResponse>(['cart'], {
         items: [],
         totalItems: 0,
@@ -147,6 +183,7 @@ export function useCart() {
     quantity = 1,
   ) => {
     if (isAuthenticated) {
+      if (isProductPending(product.id)) return;
       addMutation.mutate({ productId: product.id, quantity });
     } else {
       dispatch(
@@ -170,7 +207,33 @@ export function useCart() {
   const updateQuantity = (productId: string, quantity: number) => {
     if (quantity < 1) return;
     if (isAuthenticated) {
-      updateMutation.mutate({ productId, quantity });
+      // Optimistically update UI immediately, debounce server PUT (350ms)
+      const current = qc.getQueryData<CartResponse>(['cart']);
+      if (current) {
+        const nextItems = current.items.map((item) =>
+          item.productId === productId
+            ? {
+                ...item,
+                quantity,
+                lineTotal: item.discountedPrice * quantity,
+              }
+            : item,
+        );
+        qc.setQueryData<CartResponse>(['cart'], {
+          ...current,
+          items: nextItems,
+          totalItems: nextItems.reduce((s, i) => s + i.quantity, 0),
+          subtotal: nextItems.reduce((s, i) => s + i.lineTotal, 0),
+        });
+      }
+
+      if (qtyTimersRef.current[productId]) {
+        window.clearTimeout(qtyTimersRef.current[productId]);
+      }
+      qtyTimersRef.current[productId] = window.setTimeout(() => {
+        delete qtyTimersRef.current[productId];
+        updateMutation.mutate({ productId, quantity });
+      }, 350);
     } else {
       dispatch(updateGuestCartQuantity({ productId, quantity }));
     }
@@ -178,6 +241,7 @@ export function useCart() {
 
   const removeItem = (productId: string) => {
     if (isAuthenticated) {
+      if (isProductPending(productId)) return;
       removeMutation.mutate(productId);
     } else {
       dispatch(removeGuestCartItem(productId));
@@ -186,6 +250,7 @@ export function useCart() {
 
   const clear = () => {
     if (isAuthenticated) {
+      if (clearMutation.isPending) return;
       clearMutation.mutate();
     } else {
       dispatch(clearGuestCart());
@@ -193,12 +258,21 @@ export function useCart() {
   };
 
   return {
-    cart: isAuthenticated ? cartQuery.data ?? { items: [], totalItems: 0, subtotal: 0, hasStockIssues: false } : guestCart,
+    cart: isAuthenticated
+      ? (cartQuery.data ?? {
+          items: [],
+          totalItems: 0,
+          subtotal: 0,
+          hasStockIssues: false,
+        })
+      : guestCart,
     isLoading: isAuthenticated && cartQuery.isLoading,
     isMutating:
       addMutation.isPending ||
       updateMutation.isPending ||
-      removeMutation.isPending,
+      removeMutation.isPending ||
+      clearMutation.isPending,
+    isProductPending,
     addItem,
     updateQuantity,
     removeItem,

@@ -513,6 +513,7 @@ export default function AdminPage() {
                     <Button
                       size="sm"
                       variant="secondary"
+                      disabled={toggleProductMut.isPending}
                       onClick={() =>
                         toggleProductMut.mutate({ id: p.id, active: !p.isActive })
                       }
@@ -611,6 +612,7 @@ export default function AdminPage() {
                   <div className="flex items-center gap-3">
                     <OrderStatusBadge status={ord.orderStatus} />
                     <select
+                      disabled={updateOrderStatusMut.isPending}
                       value={ord.orderStatus}
                       onChange={(e) =>
                         updateOrderStatusMut.mutate({
@@ -619,7 +621,7 @@ export default function AdminPage() {
                         })
                       }
                       aria-label={`Change status for ${ord.orderNumber}`}
-                      className="rounded-[2px] border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs"
+                      className="rounded-[2px] border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-2.5 py-1.5 text-xs disabled:opacity-50"
                     >
                       {(
                         [
@@ -721,6 +723,7 @@ export default function AdminPage() {
                     <Button
                       size="sm"
                       variant="secondary"
+                      disabled={toggleCouponMut.isPending}
                       onClick={() =>
                         toggleCouponMut.mutate({ id: c.id, active: !c.isActive })
                       }
@@ -729,9 +732,10 @@ export default function AdminPage() {
                     </Button>
                     <button
                       type="button"
+                      disabled={deleteCouponMut.isPending}
                       onClick={() => deleteCouponMut.mutate(c.id)}
                       aria-label={`Delete ${c.code}`}
-                      className="p-1.5 text-[var(--text-muted)] hover:text-[var(--status-error)]"
+                      className="p-1.5 text-[var(--text-muted)] hover:text-[var(--status-error)] disabled:opacity-40"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>

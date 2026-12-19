@@ -13,7 +13,7 @@ import type { CouponValidationResponse } from '@/types/api';
 export default function CartPage() {
   const navigate = useNavigate();
   const isAuthenticated = useAppSelector((s) => s.auth.isAuthenticated);
-  const { cart, updateQuantity, removeItem, clear } = useCart();
+  const { cart, updateQuantity, removeItem, clear, isProductPending } = useCart();
 
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] =
@@ -178,9 +178,10 @@ export default function CartPage() {
 
                 <button
                   type="button"
+                  disabled={isProductPending(item.productId)}
                   onClick={() => removeItem(item.productId)}
                   aria-label={`Remove ${item.title}`}
-                  className="text-[var(--text-muted)] hover:text-[var(--status-error)]"
+                  className="text-[var(--text-muted)] hover:text-[var(--status-error)] disabled:opacity-40"
                 >
                   <Trash2 className="h-4 w-4" />
                 </button>

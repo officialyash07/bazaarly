@@ -11,7 +11,7 @@
 | `VITE_API_BASE_URL` | `http://localhost:8080/api/v1` (Axios `baseURL`) | `web/.env.example`, `web/src/lib/axios.ts` |
 | `FRONTEND_URL` | `http://localhost:5173` (standard Vite dev server origin) | `.env.example`, `application.yaml` (`app.frontend-url`), `AppProperties.java` (`frontendUrl`) |
 | `.gitignore` (Phase B rules) | Ignores `node_modules/`, `dist/`, `npm-debug.log*` | `.gitignore` |
-| Backend CORS | Configured in `SecurityConfig.corsConfigurationSource()`: allows `appProperties.frontendUrl()`, `allowCredentials: true`, methods `GET/POST/PUT/PATCH/DELETE/OPTIONS`, headers `Authorization`, `Content-Type`, `X-Client-Type`, `X-Requested-With`, exposed headers `RateLimit-Remaining`, `Retry-After` | `backend/src/main/java/com/bazaarly/bazaarlybackend/config/SecurityConfig.java` |
+| Backend CORS | Configured in `SecurityConfig.corsConfigurationSource()`: allows `appProperties.frontendUrl()`, `allowCredentials: true`, methods `GET/POST/PUT/PATCH/DELETE/OPTIONS`, headers `Authorization`, `Content-Type`, `X-Client-Type`, `X-Requested-With`, `Idempotency-Key`, exposed headers `RateLimit-Remaining`, `Retry-After` | `backend/src/main/java/com/bazaarly/bazaarlybackend/config/SecurityConfig.java` |
 | OAuth2 Callback URL | `OAuth2SuccessHandler` redirects to `${FRONTEND_URL}/oauth2/callback#accessToken=<jwt>` after setting the `bazaarly_refresh_token` HttpOnly cookie | `backend/src/main/java/com/bazaarly/bazaarlybackend/security/OAuth2SuccessHandler.java` |
 
 ---
@@ -33,7 +33,7 @@ All page modules are code-split via `React.lazy()` + `<Suspense>` in `web/src/Ap
   - `themeSlice`: `light | dark | system` persisted in `localStorage` (`bazaarly_theme`) and paired with a pre-render script in `web/index.html` to prevent theme flash.
   - `guestCartSlice` & `guestWishlistSlice`: persisted in `localStorage` for unauthenticated visitors and merged atomically via `useCompleteAuth` (`POST /api/v1/cart/merge`, `POST /api/v1/wishlist/merge`) after login, registration, or Google OAuth2.
   - `uiSlice`: `cartDrawerOpen`, `mobileNavOpen`, `mobileFilterOpen`, `toasts`.
-- **TanStack Query (`web/src/lib/queryClient.ts`):** Manages server state for categories, filtered products, product details, reviews, cart, wishlist (optimistic updates + rollback), addresses, orders, locations, and admin analytics.
+- **TanStack Query (`web/src/lib/queryClient.ts`):** Manages server state for categories, filtered products, product details, reviews, cart (`350ms` per-item debounced quantity sync + per-item `pendingProductIds` locks in `useCart`), wishlist (optimistic updates + per-item `pendingIds` locks in `useWishlist`), addresses, orders (`Idempotency-Key` header on `POST /api/v1/orders`), locations, and admin analytics.
 - **Axios Client (`web/src/lib/axios.ts`):** `withCredentials: true`, `15s` timeout, single-flight `401` refresh queue, `429 Retry-After` parsing, and RFC 7807 `ProblemDetail` normalization.
 
 ## API Integration Patterns

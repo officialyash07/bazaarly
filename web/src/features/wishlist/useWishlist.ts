@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useAppDispatch, useAppSelector } from '@/app/hooks';
 import { pushToast } from '@/features/ui/uiSlice';
 import { toggleGuestWishlist } from '@/features/wishlist/guestWishlistSlice';
@@ -11,6 +12,13 @@ export function useWishlist() {
   const qc = useQueryClient();
   const isAuthenticated = useAppSelector((s) => s.auth.isAuthenticated);
   const guestIds = useAppSelector((s) => s.guestWishlist.productIds);
+  const [pendingIds, setPendingIds] = useState<string[]>([]);
+
+  const markPending = (id: string) =>
+    setPendingIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  const unmarkPending = (id: string) =>
+    setPendingIds((prev) => prev.filter((x) => x !== id));
+  const isWishlistPending = (id: string) => pendingIds.includes(id);
 
   const wishlistQuery = useQuery({
     queryKey: ['wishlist'],
@@ -40,6 +48,7 @@ export function useWishlist() {
       return { action: 'added' as const, added };
     },
     onMutate: async ({ productId, currentlySaved }) => {
+      markPending(productId);
       await qc.cancelQueries({ queryKey: ['wishlist'] });
       const previous = qc.getQueryData<WishlistItemResponse[]>(['wishlist']);
       if (previous && currentlySaved) {
@@ -66,15 +75,24 @@ export function useWishlist() {
       qc.invalidateQueries({ queryKey: ['wishlist'] });
       dispatch(
         pushToast({
-          title: res.action === 'added' ? 'Saved to wishlist' : 'Removed from wishlist',
+          title:
+            res.action === 'added'
+              ? 'Saved to wishlist'
+              : 'Removed from wishlist',
           type: 'info',
         }),
       );
+    },
+    onSettled: (_data, _err, vars) => {
+      unmarkPending(vars.productId);
     },
   });
 
   const moveToCartMutation = useMutation({
     mutationFn: (productId: string) => wishlistApi.moveToCart(productId),
+    onMutate: (productId) => {
+      markPending(productId);
+    },
     onSuccess: (updatedCart) => {
       qc.setQueryData(['cart'], updatedCart);
       qc.invalidateQueries({ queryKey: ['wishlist'] });
@@ -89,17 +107,24 @@ export function useWishlist() {
         }),
       );
     },
+    onSettled: (_data, _err, productId) => {
+      unmarkPending(productId);
+    },
   });
 
   const toggle = (productId: string) => {
-    const currentlySaved = isWishlisted(productId);
     if (isAuthenticated) {
+      if (isWishlistPending(productId)) return;
+      const currentlySaved = isWishlisted(productId);
       toggleMutation.mutate({ productId, currentlySaved });
     } else {
+      const currentlySaved = isWishlisted(productId);
       dispatch(toggleGuestWishlist(productId));
       dispatch(
         pushToast({
-          title: currentlySaved ? 'Removed from wishlist' : 'Saved to wishlist',
+          title: currentlySaved
+            ? 'Removed from wishlist'
+            : 'Saved to wishlist',
           type: 'info',
         }),
       );
@@ -112,8 +137,13 @@ export function useWishlist() {
     count: wishlistedIds.length,
     isLoading: isAuthenticated && wishlistQuery.isLoading,
     isWishlisted,
+    isWishlistPending,
     toggle,
-    moveToCart: (productId: string) => moveToCartMutation.mutate(productId),
+    moveToCart: (productId: string) => {
+      if (!isWishlistPending(productId)) {
+        moveToCartMutation.mutate(productId);
+      }
+    },
     isMovingToCart: moveToCartMutation.isPending,
   };
 }

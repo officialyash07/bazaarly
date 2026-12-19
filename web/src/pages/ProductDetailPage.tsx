@@ -17,8 +17,8 @@ export default function ProductDetailPage() {
   const qc = useQueryClient();
   const dispatch = useAppDispatch();
   const { isAuthenticated, user } = useAppSelector((s) => s.auth);
-  const { addItem } = useCart();
-  const { isWishlisted, toggle } = useWishlist();
+  const { addItem, isProductPending } = useCart();
+  const { isWishlisted, toggle, isWishlistPending } = useWishlist();
 
   const [selectedImageIdx, setSelectedImageIdx] = useState(0);
   const [quantity, setQuantity] = useState(1);
@@ -273,6 +273,7 @@ export default function ProductDetailPage() {
             <Button
               size="lg"
               disabled={isOutOfStock}
+              isLoading={isProductPending(product.id)}
               onClick={() => addItem(product, quantity)}
               className="flex-1 sm:flex-none"
             >
@@ -285,6 +286,7 @@ export default function ProductDetailPage() {
             <Button
               variant="secondary"
               size="lg"
+              disabled={isWishlistPending(product.id)}
               onClick={() => toggle(product.id)}
               aria-label={saved ? 'Remove from wishlist' : 'Save to wishlist'}
             >
@@ -336,9 +338,10 @@ export default function ProductDetailPage() {
                       {user?.id === rev.userId && (
                         <button
                           type="button"
+                          disabled={deleteReviewMutation.isPending}
                           onClick={() => deleteReviewMutation.mutate(rev.id)}
                           aria-label="Delete your review"
-                          className="text-[var(--text-muted)] hover:text-[var(--status-error)]"
+                          className="text-[var(--text-muted)] hover:text-[var(--status-error)] disabled:opacity-40"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>

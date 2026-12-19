@@ -107,8 +107,13 @@ export const accountApi = {
     );
     return data;
   },
-  placeOrder: async (payload: PlaceOrderPayload): Promise<OrderResponse> => {
-    const { data } = await apiClient.post<OrderResponse>('/orders', payload);
+  placeOrder: async (
+    payload: PlaceOrderPayload,
+    idempotencyKey?: string,
+  ): Promise<OrderResponse> => {
+    const { data } = await apiClient.post<OrderResponse>('/orders', payload, {
+      headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+    });
     return data;
   },
   getOrders: async (

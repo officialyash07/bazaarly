@@ -13,10 +13,13 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+
+import java.time.Duration;
 
 @RestController
 @RequestMapping("/api/v1/orders")
@@ -24,16 +27,36 @@ import org.springframework.web.bind.annotation.*;
 @Tag(name = "Orders", description = "Checkout, order history, order details, and cancellation.")
 public class OrderController {
 
+    private static final Duration IDEMPOTENCY_TTL = Duration.ofMinutes(15);
+
     private final OrderService orderService;
+    private final StringRedisTemplate redisTemplate;
 
     @PostMapping
     @Operation(summary = "Place a new order from the current user's shopping cart")
     public ResponseEntity<OrderResponse> placeOrder(
             @AuthenticationPrincipal UserPrincipal principal,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody PlaceOrderRequest request
     ) {
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(orderService.placeOrder(principal.getId(), request));
+        String cleanKey = idempotencyKey != null ? idempotencyKey.trim() : "";
+        String redisKey = !cleanKey.isEmpty()
+                ? "idempotency:order:" + principal.getId() + ":" + cleanKey
+                : null;
+
+        if (redisKey != null) {
+            String existingOrderNumber = redisTemplate.opsForValue().get(redisKey);
+            if (existingOrderNumber != null && !existingOrderNumber.isBlank()) {
+                return ResponseEntity.status(HttpStatus.CREATED)
+                        .body(orderService.getOrderByNumber(principal.getId(), existingOrderNumber));
+            }
+        }
+
+        OrderResponse created = orderService.placeOrder(principal.getId(), request);
+        if (redisKey != null) {
+            redisTemplate.opsForValue().set(redisKey, created.orderNumber(), IDEMPOTENCY_TTL);
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).body(created);
     }
 
     @GetMapping

@@ -14,6 +14,7 @@ import org.springframework.web.client.RestClient;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 @RestController
 @RequestMapping("/api/v1/locations")
@@ -23,6 +24,8 @@ public class LocationController {
     private final AppProperties appProperties;
     private final RestClient cscClient;
     private final RestClient postalClient;
+    private final Map<String, List<Map<String, Object>>> listCache = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, String>> pincodeCache = new ConcurrentHashMap<>();
 
     public LocationController(AppProperties appProperties) {
         this.appProperties = appProperties;
@@ -38,23 +41,30 @@ public class LocationController {
     @GetMapping("/countries")
     @Operation(summary = "List all countries with ISO2, phonecode, and emoji")
     public ResponseEntity<List<Map<String, Object>>> getCountries() {
-        List<Map<String, Object>> countries = cscClient.get()
-                .uri("/countries")
-                .header("X-CSCAPI-KEY", appProperties.countryStateCityApiKey())
-                .retrieve()
-                .body(new ParameterizedTypeReference<>() {});
-        return ResponseEntity.ok(countries != null ? countries : Collections.emptyList());
+        List<Map<String, Object>> countries = listCache.computeIfAbsent("countries", k -> {
+            List<Map<String, Object>> res = cscClient.get()
+                    .uri("/countries")
+                    .header("X-CSCAPI-KEY", appProperties.countryStateCityApiKey())
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {});
+            return res != null ? res : Collections.emptyList();
+        });
+        return ResponseEntity.ok(countries);
     }
 
     @GetMapping("/countries/{countryIso}/states")
     @Operation(summary = "List all states/provinces for a country")
     public ResponseEntity<List<Map<String, Object>>> getStates(@PathVariable String countryIso) {
-        List<Map<String, Object>> states = cscClient.get()
-                .uri("/countries/{countryIso}/states", countryIso.toUpperCase())
-                .header("X-CSCAPI-KEY", appProperties.countryStateCityApiKey())
-                .retrieve()
-                .body(new ParameterizedTypeReference<>() {});
-        return ResponseEntity.ok(states != null ? states : Collections.emptyList());
+        String iso = countryIso.toUpperCase();
+        List<Map<String, Object>> states = listCache.computeIfAbsent("states:" + iso, k -> {
+            List<Map<String, Object>> res = cscClient.get()
+                    .uri("/countries/{countryIso}/states", iso)
+                    .header("X-CSCAPI-KEY", appProperties.countryStateCityApiKey())
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {});
+            return res != null ? res : Collections.emptyList();
+        });
+        return ResponseEntity.ok(states);
     }
 
     @GetMapping("/countries/{countryIso}/states/{stateIso}/cities")
@@ -63,14 +73,17 @@ public class LocationController {
             @PathVariable String countryIso,
             @PathVariable String stateIso
     ) {
-        List<Map<String, Object>> cities = cscClient.get()
-                .uri("/countries/{countryIso}/states/{stateIso}/cities",
-                        countryIso.toUpperCase(),
-                        stateIso.toUpperCase())
-                .header("X-CSCAPI-KEY", appProperties.countryStateCityApiKey())
-                .retrieve()
-                .body(new ParameterizedTypeReference<>() {});
-        return ResponseEntity.ok(cities != null ? cities : Collections.emptyList());
+        String cIso = countryIso.toUpperCase();
+        String sIso = stateIso.toUpperCase();
+        List<Map<String, Object>> cities = listCache.computeIfAbsent("cities:" + cIso + ":" + sIso, k -> {
+            List<Map<String, Object>> res = cscClient.get()
+                    .uri("/countries/{countryIso}/states/{stateIso}/cities", cIso, sIso)
+                    .header("X-CSCAPI-KEY", appProperties.countryStateCityApiKey())
+                    .retrieve()
+                    .body(new ParameterizedTypeReference<>() {});
+            return res != null ? res : Collections.emptyList();
+        });
+        return ResponseEntity.ok(cities);
     }
 
     @GetMapping("/pincode/{pincode}")
@@ -79,6 +92,10 @@ public class LocationController {
     public ResponseEntity<Map<String, String>> lookupPincode(@PathVariable String pincode) {
         if (!pincode.matches("^\\d{6}$")) {
             return ResponseEntity.badRequest().body(Map.of());
+        }
+        Map<String, String> cached = pincodeCache.get(pincode);
+        if (cached != null) {
+            return ResponseEntity.ok(cached);
         }
         try {
             List<Map<String, Object>> response = postalClient.get()
@@ -99,7 +116,11 @@ public class LocationController {
             if (rawCity == null) rawCity = address.get("county");
             String city = rawCity != null ? String.valueOf(rawCity) : "";
             String state = String.valueOf(address.getOrDefault("state", ""));
-            return ResponseEntity.ok(Map.of("city", city, "state", state));
+            Map<String, String> result = Map.of("city", city, "state", state);
+            if (!city.isEmpty() || !state.isEmpty()) {
+                pincodeCache.put(pincode, result);
+            }
+            return ResponseEntity.ok(result);
         } catch (Exception ex) {
             return ResponseEntity.ok(Map.of());
         }

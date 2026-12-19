@@ -10,8 +10,8 @@ import type { ProductSummaryResponse } from "@/types/api";
 
 export function ProductCard({ product }: { product: ProductSummaryResponse }) {
     const qc = useQueryClient();
-    const { addItem } = useCart();
-    const { isWishlisted, toggle } = useWishlist();
+    const { addItem, isProductPending } = useCart();
+    const { isWishlisted, toggle, isWishlistPending } = useWishlist();
     const [imgLoaded, setImgLoaded] = useState(false);
     const [imgError, setImgError] = useState(false);
     const saved = isWishlisted(product.id);
@@ -79,13 +79,14 @@ export function ProductCard({ product }: { product: ProductSummaryResponse }) {
                 {/* Top-right wishlist toggle */}
                 <button
                     type="button"
+                    disabled={isWishlistPending(product.id)}
                     onClick={() => toggle(product.id)}
                     aria-label={
                         saved
                             ? `Remove ${product.title} from wishlist`
                             : `Save ${product.title} to wishlist`
                     }
-                    className="absolute top-3 right-3 inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 text-[var(--text-primary)] backdrop-blur-xs transition-colors hover:border-[var(--border-strong)]"
+                    className="absolute top-3 right-3 inline-flex h-8 w-8 items-center justify-center rounded-[2px] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/90 text-[var(--text-primary)] backdrop-blur-xs transition-colors hover:border-[var(--border-strong)] disabled:opacity-50"
                 >
                     <Heart
                         className={`h-4 w-4 ${
@@ -100,9 +101,10 @@ export function ProductCard({ product }: { product: ProductSummaryResponse }) {
                 {!isOutOfStock && (
                     <button
                         type="button"
+                        disabled={isProductPending(product.id)}
                         onClick={() => addItem(product, 1)}
                         aria-label={`Add ${product.title} to bag`}
-                        className="absolute right-3 bottom-3 left-3 flex translate-y-2 items-center justify-center gap-2 rounded-[2px] bg-[var(--bg-inverse)] py-2.5 text-xs font-semibold text-[var(--text-inverse)] opacity-0 transition-all duration-200 group-hover:translate-y-0 group-hover:opacity-100 focus-visible:translate-y-0 focus-visible:opacity-100"
+                        className="absolute right-3 bottom-3 left-3 flex translate-y-2 items-center justify-center gap-2 rounded-[2px] bg-[var(--bg-inverse)] py-2.5 text-xs font-semibold text-[var(--text-inverse)] opacity-0 transition-all duration-200 group-hover:translate-y-0 group-hover:opacity-100 focus-visible:translate-y-0 focus-visible:opacity-100 disabled:opacity-50"
                     >
                         <ShoppingBag className="h-3.5 w-3.5" />
                         Quick Add
