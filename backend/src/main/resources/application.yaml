@@ -105,6 +105,9 @@ springdoc:
     operations-sorter: method
 
 management:
+  health:
+    mail:
+      enabled: ${MAIL_HEALTH_ENABLED:false}
   endpoints:
     web:
       exposure:

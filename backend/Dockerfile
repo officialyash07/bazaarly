@@ -15,7 +15,7 @@ WORKDIR /app
 
 COPY --from=build /app/target/*.jar app.jar
 
-ENV JAVA_TOOL_OPTIONS="-XX:+UseContainerSupport -XX:MaxRAMPercentage=70.0 -XX:MaxMetaspaceSize=128m"
+ENV JAVA_TOOL_OPTIONS="-XX:+UseContainerSupport -XX:+UseSerialGC -Xmx180m -XX:MaxMetaspaceSize=220m -XX:ReservedCodeCacheSize=48m -Xss256k"
 EXPOSE 8080
 
 ENTRYPOINT ["java", "-jar", "app.jar"]
