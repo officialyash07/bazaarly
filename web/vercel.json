@@ -5,15 +5,15 @@
       "destination": "https://bazaarly-b933.onrender.com/api/v1/:path*"
     },
     {
-      "source": "/oauth2/:path*",
-      "destination": "https://bazaarly-b933.onrender.com/oauth2/:path*"
+      "source": "/oauth2/authorization/:path*",
+      "destination": "https://bazaarly-b933.onrender.com/oauth2/authorization/:path*"
     },
     {
       "source": "/login/oauth2/:path*",
       "destination": "https://bazaarly-b933.onrender.com/login/oauth2/:path*"
     },
     {
-      "source": "/((?!api/|oauth2/|login/oauth2/).*)",
+      "source": "/((?!api/|oauth2/authorization/|login/oauth2/).*)",
       "destination": "/index.html"
     }
   ]
