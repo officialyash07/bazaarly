@@ -4,6 +4,10 @@ import com.bazaarly.bazaarlybackend.security.CustomOAuth2UserService;
 import com.bazaarly.bazaarlybackend.security.JwtAuthenticationFilter;
 import com.bazaarly.bazaarlybackend.security.OAuth2SuccessHandler;
 import com.bazaarly.bazaarlybackend.security.RateLimitFilter;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
@@ -20,7 +24,9 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+import org.springframework.web.filter.OncePerRequestFilter;
 
+import java.io.IOException;
 import java.util.List;
 
 @Configuration
@@ -92,9 +98,33 @@ public class SecurityConfig {
                         .userInfoEndpoint(userInfo -> userInfo.userService(customOAuth2UserService))
                         .successHandler(oAuth2SuccessHandler)
                 )
+                .addFilterBefore(mobileOAuthRedirectFilter(), UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
                 .build();
+    }
+
+    private OncePerRequestFilter mobileOAuthRedirectFilter() {
+        return new OncePerRequestFilter() {
+            @Override
+            protected void doFilterInternal(
+                    HttpServletRequest request,
+                    HttpServletResponse response,
+                    FilterChain filterChain
+            ) throws ServletException, IOException {
+                if ("/oauth2/authorization/google".equals(request.getRequestURI())) {
+                    String redirectUri = request.getParameter("redirect_uri");
+                    if (redirectUri != null && (redirectUri.startsWith("bazaarly://") || redirectUri.startsWith("exp://"))) {
+                        Cookie cookie = new Cookie(OAuth2SuccessHandler.MOBILE_REDIRECT_COOKIE, redirectUri);
+                        cookie.setPath("/");
+                        cookie.setHttpOnly(true);
+                        cookie.setMaxAge(300);
+                        response.addCookie(cookie);
+                    }
+                }
+                filterChain.doFilter(request, response);
+            }
+        };
     }
 
     @Bean

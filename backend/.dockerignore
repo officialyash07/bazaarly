@@ -1,0 +1,10 @@
+target/
+.idea/
+.env
+.env.*
+*.log
+*.iml
+.git/
+.gitignore
+HELP.md
+mvnw.cmd

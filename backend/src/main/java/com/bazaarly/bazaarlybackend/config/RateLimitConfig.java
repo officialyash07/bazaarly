@@ -22,12 +22,24 @@ public class RateLimitConfig {
 
     @Bean(destroyMethod = "shutdown")
     public RedisClient bucket4jRedisClient(DataRedisProperties redisProperties){
+        if (StringUtils.hasText(redisProperties.getUrl())) {
+            return RedisClient.create(RedisURI.create(redisProperties.getUrl()));
+        }
+
         RedisURI.Builder uriBuilder = RedisURI.builder()
                 .withHost(redisProperties.getHost())
                 .withPort(redisProperties.getPort());
 
-        if(StringUtils.hasText(redisProperties.getPassword())){
-            uriBuilder.withPassword(redisProperties.getPassword().toCharArray());
+        if (StringUtils.hasText(redisProperties.getPassword())) {
+            if (StringUtils.hasText(redisProperties.getUsername())) {
+                uriBuilder.withAuthentication(redisProperties.getUsername(), redisProperties.getPassword().toCharArray());
+            } else {
+                uriBuilder.withPassword(redisProperties.getPassword().toCharArray());
+            }
+        }
+
+        if (redisProperties.getSsl() != null && redisProperties.getSsl().isEnabled()) {
+            uriBuilder.withSsl(true);
         }
 
         return RedisClient.create(uriBuilder.build());

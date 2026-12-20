@@ -1,0 +1,20 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/v1/:path*",
+      "destination": "https://<YOUR_RENDER_SERVICE>.onrender.com/api/v1/:path*"
+    },
+    {
+      "source": "/oauth2/:path*",
+      "destination": "https://<YOUR_RENDER_SERVICE>.onrender.com/oauth2/:path*"
+    },
+    {
+      "source": "/login/oauth2/:path*",
+      "destination": "https://<YOUR_RENDER_SERVICE>.onrender.com/login/oauth2/:path*"
+    },
+    {
+      "source": "/((?!api/|oauth2/|login/oauth2/).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

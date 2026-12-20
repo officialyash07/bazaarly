@@ -12,6 +12,7 @@ import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -30,6 +31,7 @@ public class DataSeeder implements CommandLineRunner {
     private final ProductRepository productRepository;
     private final CouponRepository couponRepository;
     private final PasswordEncoder passwordEncoder;
+    private final AppProperties appProperties;
 
     @Override
     @Transactional
@@ -39,19 +41,31 @@ public class DataSeeder implements CommandLineRunner {
     }
 
     private void seedUsersAndAddresses() {
-        if (!userRepository.existsByEmailIgnoreCase("admin@bazaarly.com")){
-            User admin = User.builder()
-                    .fullName("Bazaarly Admin")
-                    .email("admin@bazaarly.com")
-                    .passwordHash(passwordEncoder.encode("Admin@1234"))
-                    .phoneNumber("+919000000001")
-                    .authProvider(AuthProvider.LOCAL)
-                    .role(UserRole.ADMIN)
-                    .isActive(true)
-                    .build();
+        AppProperties.Admin adminConfig = appProperties.admin();
+        if (adminConfig != null
+                && StringUtils.hasText(adminConfig.email())
+                && StringUtils.hasText(adminConfig.password())) {
+            String adminEmail = adminConfig.email().trim();
+            String adminFullName = StringUtils.hasText(adminConfig.fullName())
+                    ? adminConfig.fullName().trim()
+                    : "Bazaarly Admin";
 
-            userRepository.save(admin);
-            log.info("Seeded default ADMIN user: admin@bazaarly.com / Admin@1234");
+            if (!userRepository.existsByEmailIgnoreCase(adminEmail)){
+                User admin = User.builder()
+                        .fullName(adminFullName)
+                        .email(adminEmail)
+                        .passwordHash(passwordEncoder.encode(adminConfig.password()))
+                        .phoneNumber("+919000000001")
+                        .authProvider(AuthProvider.LOCAL)
+                        .role(UserRole.ADMIN)
+                        .isActive(true)
+                        .build();
+
+                userRepository.save(admin);
+                log.info("Seeded default ADMIN user: {}", adminEmail);
+            }
+        } else {
+            log.warn("Skipping ADMIN user seed because ADMIN_EMAIL or ADMIN_PASSWORD is not configured.");
         }
 
         if (!userRepository.existsByEmailIgnoreCase("demo@bazaarly.com")){
@@ -93,7 +107,7 @@ public class DataSeeder implements CommandLineRunner {
                             .isDefault(false)
                             .build()
             ));
-            log.info("Seeded default CUSTOMER user: demo@bazaarly.com / Demo@1234");
+            log.info("Seeded default CUSTOMER user: demo@bazaarly.com");
         }
     }
 

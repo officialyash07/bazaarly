@@ -29,6 +29,17 @@ public class SessionTokenService {
             HttpServletRequest httpRequest,
             HttpServletResponse httpResponse
     ) {
+        boolean isMobileClient = "mobile".equalsIgnoreCase(httpRequest.getHeader("X-Client-Type"));
+        return issueSessionTokens(user, httpRequest, httpResponse, isMobileClient);
+    }
+
+    @Transactional
+    public AuthResponse issueSessionTokens(
+            User user,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse,
+            boolean includeRefreshToken
+    ) {
         UserPrincipal principal = UserPrincipal.from(user);
         String accessToken = jwtTokenProvider.generateAccessToken(principal);
         String rawRefreshToken = jwtTokenProvider.generateOpaqueRefreshToken();
@@ -44,11 +55,9 @@ public class SessionTokenService {
 
         cookieUtil.addRefreshTokenCookie(httpResponse, rawRefreshToken);
 
-        boolean isMobileClient = "mobile".equalsIgnoreCase(httpRequest.getHeader("X-Client-Type"));
-
         return new AuthResponse(
                 accessToken,
-                isMobileClient ? rawRefreshToken : null,
+                includeRefreshToken ? rawRefreshToken : null,
                 "Bearer",
                 jwtTokenProvider.getAccessExpirationMs(),
                 AuthUserDto.from(user)
